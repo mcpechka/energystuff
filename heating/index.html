@@ -70,6 +70,12 @@ input[type=password],input[type=text]{font:inherit;font-size:16px;width:100%;min
 .how{border-top:3px solid var(--rule)}
 a{color:inherit}
 .scroll{overflow-x:auto}
+.pstrip{display:grid;gap:1px;height:30px;margin-top:14px}
+.pstrip div{border-radius:1px;background:var(--norm)}.pstrip .peak{background:var(--hold)}.pstrip .low{background:var(--heat)}
+.plab{display:grid;font-size:13px;color:var(--mute);margin-top:4px;height:20px}.plab span{white-space:nowrap;overflow:visible}.plab b{color:var(--ink)}
+#apWhy{max-width:70ch;margin:0}
+.apt td small{display:block;font-size:13px;color:var(--mute)}
+.save{color:var(--heat);font-weight:700}
 @media(min-width:1000px){.facts{grid-template-columns:repeat(4,minmax(0,1fr))}.top{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr)}}
 @media(max-width:760px){.top,.cols{grid-template-columns:minmax(0,1fr)}.fig{height:300px}}
 @media(max-width:600px){.hm{display:none}table{font-size:14px}th,td{padding:7px 4px}.facts dd{font-size:21px}}
@@ -97,6 +103,19 @@ a{color:inherit}
   <div class="fig"><svg id="chart" role="img" aria-label="Hourly heating advice with the cost of heat from electricity and gas, and renewable share"></svg></div>
   <p id="tip">Hover or tap the board for an hour's details.</p>
   <div class="key"><span><i style="background:var(--heat)"></i>Heat: warm the house up</span><span><i style="background:var(--norm)"></i>Normal</span><span><i style="background:var(--hold)"></i>Hold off: let it coast</span><span><i class="ln"></i><span id="keyE">Heat from electricity, per kWh</span></span><span><i class="ln gs"></i>Heat from gas, per kWh</span><span><i style="background:var(--green)"></i>Renewable share</span></div>
+</section>
+
+<section class="band" id="appliances">
+  <h2 id="apTitle">Appliances</h2>
+  <p id="apWhy">Waiting for electricity prices.</p>
+  <div class="pstrip" id="pstrip" role="img" aria-label="Electricity price level per hour"></div>
+  <div class="plab" id="plab"></div>
+  <div class="key"><span><i style="background:var(--hold)"></i>Peak: avoid running appliances</span><span><i style="background:var(--norm)"></i>Normal</span><span><i style="background:var(--heat)"></i>Cheapest hours</span></div>
+  <div class="scroll" style="margin-top:18px"><table class="apt">
+    <thead><tr><th>Appliance</th><th>Best start</th><th class="hm">Ready by</th><th class="n">Cost then</th><th class="n hm">If started now</th><th class="n">You save</th></tr></thead>
+    <tbody id="apRows"></tbody>
+  </table></div>
+  <p class="hint">Typical runs: energy spread evenly over the programme. Uses the electricity price only, whatever your heating. Delay-start timers on most dishwashers and washing machines can do the waiting for you.</p>
 </section>
 
 <section class="band cols">
@@ -281,7 +300,7 @@ function render(){
   }else if(st.sys==='gas'){
     v.className='';v.textContent='Heat as usual';
     const hp=r.pe!=null?r.pe/copOf(r.temp,'hp'):null, gc=r.gCost;
-    why.textContent=`Gas ${fixG?'is fixed':'changes only once a day'}, so shifting a gas boiler by the hour saves nothing. Heat from gas costs ${eur3(gc)} per kWh now${hp!=null?`; from a heat pump it would cost ${eur3(hp)}`:''}. The board shows when electricity is cheap (green) or pricey (red), handy for the dishwasher, washing machine or an EV.`;
+    why.textContent=`Gas ${fixG?'is fixed':'changes only once a day'}, so shifting a gas boiler by the hour saves nothing. Heat from gas costs ${eur3(gc)} per kWh now${hp!=null?`; from a heat pump it would cost ${eur3(hp)}`:''}. For the dishwasher, washing machine or an EV, see Appliances below.`;
   }else{
     const bl=blocks(),cur=bl[0];
     v.className=r.adv;v.textContent=WORD[r.adv];
@@ -315,7 +334,40 @@ function render(){
   add(!!src.wx,'Wind, sun, temperature (Open-Meteo)',src.wx?'forecast loaded':esc(err.wx||'loading…'));
   if(st.key)add(!!src.emNow,'Electricity Maps',src.emNow?(src.emFc?'live and forecast CO₂':'live CO₂; forecast not in your plan, using estimate'):esc(err.em||'loading…'));
   $('#status').innerHTML=S.join('');
+  renderApps();
   draw();
+}
+
+const APPS=[{n:'Dishwasher',d:'eco programme, 0.9 kWh',h:3,kwh:0.9},{n:'Washing machine',d:'40 °C, 0.7 kWh',h:2,kwh:0.7},{n:'Tumble dryer',d:'heat-pump dryer, 1.2 kWh',h:2,kwh:1.2},{n:'EV charging',d:'20 kWh at about 5 kW',h:4,kwh:20}];
+const when=t=>(day(t)!==day(Date.now())?fmtD(t)+' ':'')+fmtT(t);
+function renderApps(){
+  const ps=[];for(const r of rows){if(r.pe==null)break;ps.push(r)}
+  const strip=$('#pstrip'),lab=$('#plab'),tb=$('#apRows');
+  if(ps.length<4){$('#apTitle').textContent='Appliances';$('#apWhy').textContent='Waiting for electricity prices.';strip.innerHTML=lab.innerHTML=tb.innerHTML='';return}
+  const v=ps.map(r=>r.pe).sort((a,b)=>a-b), q=f=>v[Math.floor(f*(v.length-1))], m=mean(v);
+  const fixed=!!meta.fixE, flatE=fixed||(v[v.length-1]-v[0])/m<0.12;
+  ps.forEach(r=>r.lvl=flatE?'mid':r.pe>=q(.75)&&r.pe>m*1.05?'peak':r.pe<=q(.25)&&r.pe<m*.95?'low':'mid');
+  const win=[];for(const r of ps){const b=win[win.length-1];if(b&&b.lvl===r.lvl)b.r.push(r);else win.push({lvl:r.lvl,r:[r]})}
+  const pk=win.filter(b=>b.lvl==='peak'),lw=win.filter(b=>b.lvl==='low');
+  const list=a=>a.slice(0,2).map(span).join(' and ');
+  if(fixed){$('#apTitle').textContent='Appliances: any time';$('#apWhy').textContent='You pay a fixed electricity price, so when you run appliances does not change your bill.'}
+  else if(flatE){$('#apTitle').textContent='Appliances: no real peaks';$('#apWhy').textContent='Electricity costs about the same all through the coming hours, so run appliances whenever suits you.'}
+  else{
+    $('#apTitle').textContent=pk.length?`Appliances: avoid ${list(pk)}`:'Appliances';
+    const pm=mean(pk.flatMap(b=>b.r.map(r=>r.pe))),lm=mean(lw.flatMap(b=>b.r.map(r=>r.pe)));
+    $('#apWhy').textContent=`${pk.length?`Peak hours average ${eur(pm)} per kWh. `:''}${lw.length?`Cheapest: ${list(lw)}, around ${eur(lm)} per kWh.`:''}`;
+  }
+  const n=ps.length, step=n>30?6:3, cols=`repeat(${n},minmax(0,1fr))`;
+  strip.style.gridTemplateColumns=lab.style.gridTemplateColumns=cols;
+  strip.style.display=lab.style.display=fixed?'none':'';
+  strip.innerHTML=ps.map(r=>`<div class="${r.lvl}" title="${fmtT(r.t)} ${eur(r.pe)}/kWh"></div>`).join('');
+  lab.innerHTML=ps.map((r,i)=>{const h=new Date(r.t).getHours();return `<span>${i===0?'<b>Now</b>':h===0?'<b>'+fmtD(r.t)+'</b>':h%step===0&&i>1?String(h).padStart(2,'0'):''}</span>`}).join('');
+  tb.innerHTML=APPS.map(a=>{
+    if(a.h>n)return '';
+    const cost=i=>ps.slice(i,i+a.h).reduce((s,r)=>s+r.pe,0)*a.kwh/a.h;
+    let bi=0;for(let i=1;i+a.h<=n;i++)if(cost(i)<cost(bi)-1e-9)bi=i;
+    const now=cost(0),best=cost(bi),sv=now-best;
+    return `<tr><td><b>${a.n}</b><small>${a.d}</small></td><td class="t">${fixed?'Any time':bi===0?'Now':when(ps[bi].t)}</td><td class="t hm">${fixed?'–':when(ps[bi].t+a.h*HR)}</td><td class="n">${eur(best)}</td><td class="n hm">${eur(now)}</td><td class="n${sv>=.005?' save':''}">${sv>=.005?eur(sv):'–'}</td></tr>`}).join('');
 }
 
 const svg=$('#chart');
