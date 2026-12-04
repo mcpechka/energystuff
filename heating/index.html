@@ -281,7 +281,7 @@ function render(){
   }else if(st.sys==='gas'){
     v.className='';v.textContent='Heat as usual';
     const hp=r.pe!=null?r.pe/copOf(r.temp,'hp'):null, gc=r.gCost;
-    why.textContent=`Gas ${fixG?'is fixed':'changes only once a day'}, so shifting a gas boiler by the hour saves nothing. Heat from gas costs ${eur3(gc)} per kWh now${hp!=null?`; from a heat pump it would cost ${eur3(hp)}`:''}. The board shows when electricity is cheap and green (green) or pricey (red), handy for the dishwasher, washing machine or an EV.`;
+    why.textContent=`Gas ${fixG?'is fixed':'changes only once a day'}, so shifting a gas boiler by the hour saves nothing. Heat from gas costs ${eur3(gc)} per kWh now${hp!=null?`; from a heat pump it would cost ${eur3(hp)}`:''}. The board shows when electricity is cheap (green) or pricey (red), handy for the dishwasher, washing machine or an EV.`;
   }else{
     const bl=blocks(),cur=bl[0];
     v.className=r.adv;v.textContent=WORD[r.adv];
@@ -302,7 +302,7 @@ function render(){
   $('#keyE').textContent=st.sys==='el'?'Heat from electric heaters, per kWh':'Heat from heat pump, per kWh';
   $('#thHeat').textContent=st.sys==='gas'?'Gas heat':'Heat cost';
   $('#thGreen').textContent=useCi?'CO₂ g/kWh':'Renewable';
-  $('#winTitle').textContent=st.sys==='gas'?'Cheap and green electricity':'Coming windows';
+  $('#winTitle').textContent=st.sys==='gas'?'Cheap electricity':'Coming windows';
   $('#wins').innerHTML=rows.length?blocks().map(b=>{
     const g=useCi?mean(b.r.map(x=>x.ci)):mean(b.r.map(x=>x.sh));
     const s=st.sys==='hyb'?`<br><span class="src ${b.src}">on ${SRC[b.src]}</span>`:'';
