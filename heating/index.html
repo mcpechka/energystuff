@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>When to Heat</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap" rel="stylesheet">
+<style>
+/* VOICE work tool, calm and exact: one verdict, then the evidence
+   IDEA a station departure board for heat: each hour is a slot that says go, normal or wait
+   PICTURE an hourly strip coloured by advice, over price steps and renewable-share bars
+   COLOUR white / black, signal green for heat, signal red for hold off, one grey; night #0e0e0e
+   TYPE Archivo wide 800 for the verdict and numbers, Archivo for text
+   LAYOUT verdict across the top, board full width beneath, then windows table beside settings; stacked on phone */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f1f1f1);--mute:light-dark(#5d6168,#a3a7ad);--rule:light-dark(#111,#eee);--line:light-dark(#dfe1e4,#2a2d31);--panel:light-dark(#f4f5f6,#17191c);--heat:light-dark(#0f8a5f,#2fbf86);--norm:light-dark(#c9ccd1,#4a4e55);--hold:light-dark(#d8432b,#ff6a4f);--price:light-dark(#111,#f1f1f1);--green:light-dark(#8fd3b5,#1f6e51)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(22px,3.5vw,48px) max(5vw,16px);max-width:1240px;margin:0 auto}
+header.band{border-top:10px solid var(--rule);padding-bottom:12px}
+.top{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:24px 40px;align-items:end}
+h1{font-size:17px;font-weight:600;margin:0 0 6px;color:var(--mute)}
+#vword{font-stretch:112%;font-weight:800;font-size:clamp(44px,8vw,88px);line-height:1;letter-spacing:-.025em;margin:0}
+#vword.heat{color:var(--heat)}#vword.hold{color:var(--hold)}
+#vwhy{font-size:17px;margin:10px 0 0;max-width:60ch}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0}
+.facts div{border-top:3px solid var(--rule);padding-top:6px}
+.facts dt{font-size:13px;color:var(--mute)}
+.facts dd{margin:0;font-stretch:112%;font-weight:800;font-size:clamp(22px,3vw,30px);white-space:nowrap;font-variant-numeric:tabular-nums}
+.facts small{display:block;white-space:normal;font-size:13px;font-weight:400;color:var(--mute);font-stretch:100%}
+.fig{position:relative;height:330px;margin-top:6px;touch-action:pan-y}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font:13px Archivo,system-ui,sans-serif;fill:var(--mute);paint-order:stroke;stroke:var(--bg);stroke-width:4px}
+svg .b{fill:var(--ink);font-weight:700}
+#tip{min-height:26px;font-size:15px;margin:4px 0 0;font-variant-numeric:tabular-nums}
+.key{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;color:var(--mute);margin-top:6px}
+.key i{display:inline-block;width:14px;height:14px;vertical-align:-2px;margin-right:6px;border-radius:2px}
+.cols{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:32px;align-items:start}
+h2{font-stretch:112%;font-size:24px;line-height:1.1;margin:0 0 12px;letter-spacing:-.01em}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th{text-align:left;font-size:13px;font-weight:600;color:var(--mute);border-bottom:3px solid var(--rule);padding:6px 8px}
+td{border-bottom:1px solid var(--line);padding:9px 8px;vertical-align:top}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td.t{white-space:nowrap;font-weight:700;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;padding:1px 9px;border-radius:3px;font-weight:700;font-size:14px;white-space:nowrap}
+.tag.heat{background:var(--heat);color:#fff}.tag.hold{background:var(--hold);color:#fff}.tag.norm{background:var(--norm);color:var(--ink)}
+.panel{background:var(--panel);padding:18px;border-radius:4px}
+.panel label{display:block;font-weight:600;margin:0 0 6px}
+.field{margin-bottom:18px}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button{font:inherit;font-size:15px;min-height:44px;padding:0 14px;border:1.5px solid var(--ink);background:transparent;color:var(--ink);border-radius:4px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--heat);outline-offset:2px}
+input[type=range]{width:100%;accent-color:var(--ink);height:44px}
+.ends{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);margin-top:-6px}
+input[type=password],input[type=text]{font:inherit;font-size:16px;width:100%;min-height:44px;padding:8px 10px;border:1.5px solid var(--mute);border-radius:4px;background:var(--bg);color:var(--ink)}
+.hint{font-size:14px;color:var(--mute);margin:6px 0 0}
+.status{font-size:14px;color:var(--mute);margin:0;padding:0;list-style:none}
+.status li{padding:3px 0}.status b{color:var(--ink)}
+.status .bad b{color:var(--hold)}
+.how p,.how li{max-width:70ch}
+.how{border-top:3px solid var(--rule)}
+a{color:inherit}
+.scroll{overflow-x:auto}
+@media(max-width:760px){.top,.cols{grid-template-columns:minmax(0,1fr)}.fig{height:290px}}
+@media(max-width:600px){table{font-size:14px}th,td{padding:7px 4px}.facts dd{font-size:21px}}
+@media(prefers-reduced-motion:no-preference){#chart rect.c{transition:fill .25s}}
+</style>
+</head>
+<body>
+<header class="band">
+  <div class="top">
+    <div>
+      <h1>When to heat · Netherlands</h1>
+      <p id="vword">Loading…</p>
+      <p id="vwhy">Fetching prices, weather and grid data for the next hours.</p>
+    </div>
+    <dl class="facts">
+      <div><dt>Price now</dt><dd id="fPrice">–</dd></div>
+      <div><dt id="fGreenL">Renewable now</dt><dd id="fGreen">–</dd></div>
+      <div><dt>Outside</dt><dd id="fTemp">–</dd></div>
+    </dl>
+  </div>
+</header>
+
+<section class="band" style="padding-top:8px">
+  <div class="fig"><svg id="chart" role="img" aria-label="Hourly heating advice with price and renewable share"></svg></div>
+  <p id="tip">Hover or tap the board for an hour's details.</p>
+  <div class="key"><span><i style="background:var(--heat)"></i>Heat: warm the house up</span><span><i style="background:var(--norm)"></i>Normal</span><span><i style="background:var(--hold)"></i>Hold off: let it coast</span><span><i style="background:var(--green)"></i>Renewable share</span><span><i style="background:var(--price);height:3px;vertical-align:3px"></i>Price per kWh</span></div>
+</section>
+
+<section class="band cols">
+  <div>
+    <h2 id="winTitle">Coming windows</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>When</th><th>Advice</th><th class="n">Price</th><th class="n" id="thGreen">Renewable</th></tr></thead>
+      <tbody id="wins"><tr><td colspan="4">Loading…</td></tr></tbody>
+    </table></div>
+    <p class="hint" id="flat"></p>
+  </div>
+  <div class="panel">
+    <div class="field">
+      <label id="sysL">Your heating</label>
+      <div class="seg" role="group" aria-labelledby="sysL">
+        <button id="sysHp" data-sys="hp">Heat pump</button>
+        <button id="sysEl" data-sys="el">Electric heaters</button>
+        <button id="sysGas" data-sys="gas">Gas boiler</button>
+      </div>
+    </div>
+    <div class="field">
+      <label for="w">What matters more?</label>
+      <input type="range" id="w" min="0" max="100" step="10">
+      <div class="ends"><span>Lowest cost</span><span>Lowest CO₂</span></div>
+    </div>
+    <div class="field">
+      <label for="key">Electricity Maps API key (optional)</label>
+      <input type="password" id="key" autocomplete="off" spellcheck="false" placeholder="Paste key for live CO₂ data">
+      <p class="hint">Free key at <a href="https://portal.electricitymaps.com/" rel="noopener">portal.electricitymaps.com</a>. Stored only in this browser. Without it, renewable share is estimated from the wind and sun forecast.</p>
+    </div>
+    <ul class="status" id="status"></ul>
+  </div>
+</section>
+
+<section class="band how">
+  <h2>How the advice is made</h2>
+  <p>Your house stores heat. Run the heating harder when electricity is cheap and clean, then let the house coast through expensive, gas-heavy hours. Each hour gets a score from two things:</p>
+  <ul>
+    <li><b>Price</b>: the hourly day-ahead price incl. VAT from EnergyZero. Tomorrow's prices appear around 13:00. Low prices usually mean lots of wind or sun.</li>
+    <li><b>Cleanliness</b>: with an Electricity Maps key, the measured and forecast carbon intensity for NL. Without one, an estimate: forecast wind at hub height and sunshine (Open-Meteo) turned into output from roughly 28 GW solar, 7.5 GW onshore and 5.5 GW offshore wind, divided by a typical Dutch demand curve.</li>
+    <li><b>Heat pump efficiency</b>: a heat pump makes more heat per kWh when it is milder outside, so a cold night costs more per unit of heat than the price alone suggests.</li>
+  </ul>
+  <p>The best third of the coming hours is marked <b>heat</b>, the worst third <b>hold off</b>. If prices and the mix hardly change, everything stays <b>normal</b>: shifting is not worth it.</p>
+  <p><b>In practice:</b> in a heat window, raise the thermostat 1–2 °C. In a hold-off window, lower it 1–2 °C. With a heat pump, keep setbacks small. A big drop makes it recover at low efficiency or switch on its electric backup, which wipes out the gain. Floor heating stores heat best. Radiators in a draughty house store little, so expect less from shifting.</p>
+  <p class="hint">The renewable estimate is rough and ignores imports, exports and curtailment. Treat this page as a guideline, not a measurement.</p>
+</section>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const HR=3600e3, LS='whentoheat.v1';
+const st={sys:'hp',w:50,key:''};
+try{Object.assign(st,JSON.parse(localStorage.getItem(LS)||'{}'))}catch(e){}
+const save=()=>{try{localStorage.setItem(LS,JSON.stringify(st))}catch(e){}};
+const src={prices:null,wx:null,emNow:null,emMix:null,emFc:null};
+const err={};
+let rows=[], hoverI=-1;
+
+const fmtT=t=>new Date(t).toLocaleTimeString('nl-NL',{hour:'2-digit',minute:'2-digit'});
+const fmtD=t=>new Date(t).toLocaleDateString('en-GB',{weekday:'short'});
+const eur=p=>p==null?'–':'€'+p.toFixed(2);
+const pct=x=>x==null?'–':Math.round(x*100)+'%';
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+
+async function getJSON(url,opt){const r=await fetch(url,opt);if(!r.ok)throw Error('HTTP '+r.status);return r.json()}
+
+async function loadPrices(){
+  const a=new Date();a.setHours(0,0,0,0);
+  const b=new Date(a);b.setDate(b.getDate()+2);
+  const j=await getJSON(`https://api.energyzero.nl/v1/energyprices?fromDate=${a.toISOString()}&tillDate=${new Date(b-1).toISOString()}&interval=4&usageType=1&inclBtw=true`);
+  const m=new Map();for(const p of j.Prices||[])m.set(Date.parse(p.readingDate),Number(p.price));
+  src.prices=m;
+}
+// points: 0 offshore wind, 1-3 onshore wind, 4-6 sun and temperature
+const PTS=[[52.6,4.0],[53.2,6.0],[52.5,5.5],[51.6,4.4],[52.1,5.2],[51.5,5.5],[53.0,6.5]];
+async function loadWx(){
+  const j=await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${PTS.map(p=>p[0])}&longitude=${PTS.map(p=>p[1])}&hourly=temperature_2m,wind_speed_100m,shortwave_radiation&wind_speed_unit=ms&forecast_days=3&timeformat=unixtime&timezone=GMT`);
+  const L=Array.isArray(j)?j:[j];
+  const m=new Map(), h=L[0].hourly;
+  const avg=(k,ids,i)=>{let s=0,n=0;for(const x of ids){const v=L[x]?.hourly?.[k]?.[i];if(v!=null){s+=v;n++}}return n?s/n:null};
+  h.time.forEach((t,i)=>m.set(t*1000,{off:avg('wind_speed_100m',[0],i),on:avg('wind_speed_100m',[1,2,3],i),rad:avg('shortwave_radiation',[4,5,6],i),temp:avg('temperature_2m',[4,5,6],i)}));
+  src.wx=m;
+}
+async function loadEm(){
+  const o={headers:{'auth-token':st.key}}, base='https://api.electricitymaps.com/v3/';
+  src.emNow=src.emMix=src.emFc=null;delete err.em;delete err.emFc;
+  if(!st.key)return;
+  const [a,b,c]=await Promise.allSettled([getJSON(base+'carbon-intensity/latest?zone=NL',o),getJSON(base+'power-breakdown/latest?zone=NL',o),getJSON(base+'carbon-intensity/forecast?zone=NL',o)]);
+  if(a.status==='fulfilled')src.emNow=a.value;else err.em=a.reason.message;
+  if(b.status==='fulfilled')src.emMix=b.value;
+  if(c.status==='fulfilled'){const m=new Map();for(const f of c.value.forecast||[])m.set(Math.floor(Date.parse(f.datetime)/HR)*HR,Number(f.carbonIntensity));src.emFc=m.size?m:null}
+  else err.emFc=c.reason.message;
+}
+
+// rough Dutch fleet and demand, GW
+const CAP={sun:28,on:7.5,off:5.5};
+const DEM=[11,10.6,10.4,10.3,10.5,11.2,12.6,14,15,15.3,15.4,15.3,15.1,15,15,15.2,15.8,16.4,16.2,15.4,14.5,13.6,12.6,11.7];
+const cf=(v,rated)=>v==null||v<3||v>25?0:v>=rated?1:(v**3-27)/(rated**3-27);
+function share(w,t){
+  if(!w)return null;
+  const gw=CAP.sun*(w.rad||0)/1000*0.8+CAP.on*cf(w.on,12)+CAP.off*cf(w.off,13);
+  return clamp(gw/DEM[new Date(t).getHours()],0,1);
+}
+const copOf=T=>st.sys==='hp'?clamp(0.42*308/(35-(T??8)),1.6,5.5):1;
+
+function build(){
+  const h0=Math.floor(Date.now()/HR)*HR;
+  let end=h0+36*HR;
+  if(src.prices&&src.prices.size)end=Math.max(...src.prices.keys());
+  else if(src.wx)end=Math.min(h0+36*HR,Math.max(...src.wx.keys()));
+  rows=[];
+  for(let t=h0;t<=end&&rows.length<48;t+=HR){
+    const w=src.wx?.get(t), price=src.prices?.get(t)??null, sh=share(w,t), ci=src.emFc?.get(t)??(t===h0&&src.emNow?Number(src.emNow.carbonIntensity):null);
+    if(price==null&&sh==null&&ci==null)continue;
+    rows.push({t,price,sh,ci,temp:w?.temp??null});
+  }
+  const useCi=rows.some(r=>r.ci!=null)&&!!src.emFc;
+  rows.forEach(r=>{r.cop=copOf(r.temp);r.dirt=useCi&&r.ci!=null?r.ci:r.sh!=null?1-r.sh:null;r.cost=r.price!=null?r.price/r.cop:null;r.co2=r.dirt!=null?r.dirt/r.cop:null});
+  const rng=k=>{const v=rows.map(r=>r[k]).filter(x=>x!=null);return v.length?[Math.min(...v),Math.max(...v)]:null};
+  const rc=rng('cost'),rd=rng('co2'),w=st.w/100;
+  const nz=(x,r)=>x==null||!r?null:r[1]-r[0]<1e-9?0.5:(x-r[0])/(r[1]-r[0]);
+  rows.forEach(r=>{const a=nz(r.cost,rc),b=nz(r.co2,rd);r.score=a==null?b:b==null?a:(1-w)*a+w*b});
+  const pr=rng('price'),sr=rng('sh');
+  const spreadP=pr?(pr[1]-pr[0])/Math.max(.01,(pr[0]+pr[1])/2):0, spreadS=sr?sr[1]-sr[0]:0;
+  const flat=spreadP<0.12&&spreadS<0.15&&!(useCi);
+  const sc=rows.map(r=>r.score).filter(x=>x!=null).sort((a,b)=>a-b);
+  const q=f=>sc[Math.floor(f*(sc.length-1))];
+  const q1=q(1/3),q2=q(2/3);
+  rows.forEach(r=>{r.adv=flat||r.score==null?'norm':r.score<=q1?'heat':r.score>=q2&&q2>q1?'hold':'norm'});
+  return {useCi,flat};
+}
+
+function blocks(){
+  const out=[];
+  for(const r of rows){const b=out[out.length-1];if(b&&b.adv===r.adv)b.r.push(r);else out.push({adv:r.adv,r:[r]})}
+  return out;
+}
+const WORD={heat:'Heat now',norm:'Normal heating',hold:'Hold off'};
+const TAG={heat:'Heat',norm:'Normal',hold:'Hold off'};
+const mean=a=>{const v=a.filter(x=>x!=null);return v.length?v.reduce((s,x)=>s+x,0)/v.length:null};
+const span=b=>{const a=b.r[0].t,z=b.r[b.r.length-1].t+HR,d=new Date(a).getDate()!==new Date().getDate()?fmtD(a)+' ':'';return `${d}${fmtT(a)}–${fmtT(z)}`};
+
+function render(){
+  const {useCi,flat}=build();
+  document.querySelectorAll('.seg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.sys===st.sys));
+  $('#w').value=st.w;$('#key').value=st.key;
+  const v=$('#vword'),why=$('#vwhy');
+  if(st.sys==='gas'){
+    v.className='';v.textContent='Grid doesn’t matter';
+    why.textContent='A gas boiler burns the same gas whatever the grid does, so shifting your heating by the hour saves nothing. The board below still shows when electricity is cheap and green, which is handy for the dishwasher, washing machine or an EV.';
+  }else if(!rows.length){
+    v.className='';v.textContent='No data';why.textContent='Prices and the weather forecast could not be loaded. See the status list below.';
+  }else{
+    const r=rows[0],bl=blocks(),cur=bl[0];
+    v.className=st.sys==='gas'?'':r.adv;v.textContent=WORD[r.adv];
+    const until=`until ${fmtT(cur.r[cur.r.length-1].t+HR)}`;
+    const next=bl.slice(1).find(b=>b.adv==='heat');
+    const why1={heat:`Cheap and relatively clean ${until}. Raise the thermostat 1–2 °C and let the house store it.`,
+      hold:`Expensive or gas-heavy ${until}. Lower the thermostat 1–2 °C and coast on stored heat.`,
+      norm:flat?'Prices and the mix barely move over the coming hours. Just heat as usual.':`An average hour, ${until}. Keep your normal setting.`}[r.adv];
+    why.textContent=why1+(r.adv!=='heat'&&next?` Next heat window: ${span(next)}.`:'');
+  }
+  const r=rows[0];
+  $('#fPrice').innerHTML='';$('#fPrice').append(eur(r?.price));
+  const live=src.emNow?Number(src.emNow.carbonIntensity):null, liveRen=src.emMix?.renewablePercentage;
+  const fg=$('#fGreen');fg.textContent='';
+  if(live!=null){$('#fGreenL').textContent='Grid CO₂ now';fg.append(Math.round(live)+' g');const s=document.createElement('small');s.textContent=`per kWh${liveRen!=null?` · ${Math.round(liveRen)}% renewable`:''}`;fg.append(s)}
+  else{$('#fGreenL').textContent='Renewable now';fg.append(pct(r?.sh));const s=document.createElement('small');s.textContent='estimate';fg.append(s)}
+  const ft=$('#fTemp');ft.textContent=r?.temp!=null?Math.round(r.temp)+' °C':'–';
+  if(r&&st.sys==='hp'){const s=document.createElement('small');s.textContent=`heat pump ~${r.cop.toFixed(1)}× efficient`;ft.append(s)}
+  $('#thGreen').textContent=useCi?'CO₂ g/kWh':'Renewable';
+  $('#winTitle').textContent=st.sys==='gas'?'Cheap and green electricity':'Coming windows';
+  $('#wins').innerHTML=rows.length?blocks().map(b=>{
+    const g=useCi?mean(b.r.map(x=>x.ci)):mean(b.r.map(x=>x.sh));
+    return `<tr><td class="t">${span(b)}</td><td><span class="tag ${b.adv}">${TAG[b.adv]}</span></td><td class="n">${eur(mean(b.r.map(x=>x.price)))}</td><td class="n">${g==null?'–':useCi?Math.round(g):pct(g)}</td></tr>`}).join(''):'<tr><td colspan="4">No data yet.</td></tr>';
+  $('#flat').textContent=flat?'Flat period: prices and renewables hardly change, so nothing is worth shifting.':rows.length?`Covers the next ${rows.length} hours, as far as prices are known.`:'';
+  const S=[];
+  const add=(ok,name,msg)=>S.push(`<li class="${ok?'':'bad'}"><b>${ok?'✓':'✗'} ${name}</b> · ${msg}</li>`);
+  add(!!src.prices,'Prices (EnergyZero)',src.prices?`${src.prices.size} hours loaded`:esc(err.prices||'loading…'));
+  add(!!src.wx,'Wind, sun, temperature (Open-Meteo)',src.wx?'forecast loaded':esc(err.wx||'loading…'));
+  if(st.key)add(!!src.emNow,'Electricity Maps',src.emNow?(src.emFc?'live and forecast CO₂':'live CO₂; forecast not in your plan, using estimate'):esc(err.em||'loading…'));
+  $('#status').innerHTML=S.join('');
+  draw();
+}
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+
+const svg=$('#chart');
+function draw(){
+  const W=svg.clientWidth,H=svg.clientHeight;
+  if(!rows.length||!W){svg.innerHTML='';return}
+  const useCi=!!src.emFc&&rows.some(r=>r.ci!=null);
+  const L=52,R=10,T=4,n=rows.length,bw=(W-L-R)/n;
+  const sH=34,pT=T+sH+30,pH=(H-pT-34)*0.5-14,gT=pT+pH+22,gH=H-gT-30;
+  const x=i=>L+i*bw, o=[];
+  const ps=rows.map(r=>r.price).filter(p=>p!=null);
+  rows.forEach((r,i)=>o.push(`<rect class="c" x="${x(i)+.5}" y="${T}" width="${Math.max(1,bw-1)}" height="${sH}" fill="var(--${st.sys==='gas'?'norm':r.adv})"${i===hoverI?' stroke="var(--ink)" stroke-width="2"':''}/>`));
+  o.push(`<text x="${L-6}" y="${T+sH/2+5}" text-anchor="end" class="b">Advice</text>`);
+  if(ps.length){
+    let lo=Math.min(...ps),hi=Math.max(...ps);if(hi-lo<.02){lo-=.01;hi+=.01}
+    const y=p=>pT+pH-(p-lo)/(hi-lo)*pH;
+    let d='';rows.forEach((r,i)=>{if(r.price==null)return;const yy=y(r.price).toFixed(1);d+=(d?`L${x(i).toFixed(1)} ${yy}`:`M${x(i).toFixed(1)} ${yy}`)+`H${x(i+1).toFixed(1)}`});
+    o.push(`<line x1="${L}" x2="${W-R}" y1="${pT+pH}" y2="${pT+pH}" stroke="var(--line)"/><line x1="${L}" x2="${W-R}" y1="${pT}" y2="${pT}" stroke="var(--line)"/>`);
+    o.push(`<path d="${d}" fill="none" stroke="var(--price)" stroke-width="2.5"/>`);
+    o.push(`<text x="${L-6}" y="${pT+5}" text-anchor="end">${eur(hi)}</text><text x="${L-6}" y="${pT+pH+4}" text-anchor="end">${eur(lo)}</text>`);
+  }
+  const gv=r=>useCi?(r.ci==null?null:clamp(1-r.ci/500,0,1)):r.sh;
+  rows.forEach((r,i)=>{const g=gv(r);if(g==null)return;const h=g*gH;o.push(`<rect x="${x(i)+1}" y="${(gT+gH-h).toFixed(1)}" width="${Math.max(1,bw-2)}" height="${h.toFixed(1)}" fill="var(--green)"/>`)});
+  o.push(`<line x1="${L}" x2="${W-R}" y1="${gT+gH}" y2="${gT+gH}" stroke="var(--ink)"/>`);
+  o.push(`<text x="${L-6}" y="${gT+5}" text-anchor="end">${useCi?'0 g':'100%'}</text><text x="${L-6}" y="${gT+gH+4}" text-anchor="end">${useCi?'500 g':'0%'}</text>`);
+  const step=bw<14?6:3;
+  rows.forEach((r,i)=>{const d=new Date(r.t),h=d.getHours();
+    if(h===0&&i>0)o.push(`<line x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${gT+gH}" stroke="var(--ink)" stroke-dasharray="3 3"/><text x="${x(i)+4}" y="${pT-12}" class="b">${fmtD(r.t)}</text>`);
+    if(h%step===0)o.push(`<text x="${x(i)}" y="${gT+gH+19}" text-anchor="middle">${String(h).padStart(2,'0')}</text>`)});
+  o.push(`<text x="${L+2}" y="${pT-12}" class="b">Now</text>`);
+  svg.innerHTML=o.join('');
+}
+const ro=new ResizeObserver(draw);ro.observe(svg);
+
+function pick(e){
+  const b=svg.getBoundingClientRect(),L=52,R=10,i=Math.floor((e.clientX-b.left-L)/((b.width-L-R)/rows.length));
+  if(i<0||i>=rows.length)return;
+  hoverI=i;const r=rows[i];
+  const g=r.ci!=null&&src.emFc?`${Math.round(r.ci)} g CO₂/kWh`:r.sh!=null?`~${pct(r.sh)} renewable`:'';
+  $('#tip').textContent=`${fmtD(r.t)} ${fmtT(r.t)}–${fmtT(r.t+HR)} · ${st.sys==='gas'?'':TAG[r.adv]+' · '}${eur(r.price)}/kWh · ${g}${r.temp!=null?` · ${Math.round(r.temp)} °C`:''}`;
+  draw();
+}
+svg.addEventListener('pointermove',pick);svg.addEventListener('pointerdown',pick);
+svg.addEventListener('pointerleave',()=>{hoverI=-1;draw()});
+
+document.querySelectorAll('.seg button').forEach(b=>b.addEventListener('click',()=>{st.sys=b.dataset.sys;save();render()}));
+$('#w').addEventListener('input',e=>{st.w=+e.target.value;save();render()});
+let kt;$('#key').addEventListener('input',e=>{clearTimeout(kt);kt=setTimeout(async()=>{st.key=e.target.value.trim();save();await loadEm().catch(()=>{});render()},600)});
+
+async function loadAll(){
+  await Promise.all([
+    loadPrices().catch(e=>{err.prices=e.message}),
+    loadWx().catch(e=>{err.wx=e.message}),
+    loadEm().catch(e=>{err.em=e.message})]);
+  render();
+}
+render();loadAll();
+setInterval(loadAll,15*60e3);
+}
+</script>
+</body>
+</html>
