@@ -5,7 +5,7 @@ const FILE='file://'+require('path').resolve(__dirname,'../index.html');
 const NOW=Date.parse('2026-12-05T10:20:00+01:00');           // Sat 10:20 Amsterdam
 const T0=Date.parse('2026-12-03T23:00:00Z');                 // Fri 00:00 local
 const H=3600e3;
-let fails=0, passes=0;
+let fails=0, passes=0; const ecCalls=[];
 const ok=(c,msg,extra='')=>{if(c){passes++;console.log('  ok  ',msg)}else{fails++;console.log('  FAIL',msg,extra)}};
 
 // ---- mock data ----
@@ -19,7 +19,7 @@ function meteo(n){const time=[...Array(96)].map((_,i)=>Math.floor((T0+i*H)/1000)
   const one={hourly:{time,temperature_2m:time.map(s=>temp(s*1000)),wind_speed_100m:time.map((s,i)=>5+(i%11)),shortwave_radiation:time.map(s=>{const h=localHour(s*1000);return h>9&&h<16?200:0})}};
   return JSON.stringify([...Array(n)].map(()=>one))}
 
-async function page(b,{ls={},ez='ok',om='ok',em=null,flat=false}={}){
+async function page(b,{ls={},ez='ok',om='ok',em=null,flat=false,ec='ok'}={}){
   const ctx=await b.newContext({timezoneId:'Europe/Amsterdam',locale:'en-GB',viewport:{width:1280,height:1000}});
   const p=await ctx.newPage();
   const errs=[];p.on('pageerror',e=>errs.push(e.message));
@@ -33,6 +33,11 @@ async function page(b,{ls={},ez='ok',om='ok',em=null,flat=false}={}){
     let P=gasReq?gas:elec; if(flat&&!gasReq)P=P.map(x=>({...x,price:0.30}));
     const f=Date.parse(u.searchParams.get('fromDate')),t=Date.parse(u.searchParams.get('tillDate'));
     json(r,JSON.stringify({Prices:P.filter(x=>{const d=Date.parse(x.readingDate);return d>=f&&d<=t})}))});
+  await p.route('**/api.energy-charts.info/**',r=>{
+    if(ec==='fail')return json(r,'{}',404);
+    const u=new URL(r.request().url());ecCalls.push(u.searchParams.get('bzn'));
+    const unix=[],price=[];elec.forEach(x=>{const t=Date.parse(x.readingDate)/1000;[0,1,2,3].forEach(q=>{unix.push(t+q*900);price.push(x.price*1000-150+(q*4-6))})});
+    json(r,JSON.stringify({unix_seconds:unix,price,unit:'EUR / MWh'}))});
   await p.route('**/api.open-meteo.com/**',r=>om==='fail'?json(r,'{"error":true}',429):json(r,meteo(new URL(r.request().url()).searchParams.get('latitude').split(',').length)));
   await p.route('**/api.electricitymaps.com/**',r=>{
     if(!em)return r.abort();
@@ -183,6 +188,62 @@ console.log('\n[12] Phone width');
 ({p,ctx,d,errs}=await page(b,{ls:{sys:'hyb'}}));await p.setViewportSize({width:375,height:800});await p.waitForTimeout(300);
 ok(await p.evaluate(()=>document.documentElement.scrollWidth)<=375,'no sideways scroll at 375px');
 const clip=await p.evaluate(()=>[...document.querySelectorAll('.scroll')].map(s=>s.scrollWidth-s.clientWidth));ok(clip.every(x=>x<=1),'tables fit without scrolling',clip);
+await ctx.close();
+
+console.log('\n[13] Germany via Energy-Charts (15-min data, fees + VAT)');
+({p,ctx,d,errs}=await page(b,{ls:{cc:'DE',sys:'hp'}}));
+ok(!errs.length,'no script errors',errs);
+ok(ecCalls.includes('DE-LU'),'requests DE-LU bidding zone',ecCalls);
+const deP=r=>(r.pe-0.15+0.15)*1.19; // hourly mean of quarters = pe-0.15 €/kWh, + default fee 0.15, ×1.19 VAT
+ok(d.fPrice.startsWith('€'+deP(ps[0]).toFixed(2)),`all-in price = (market + 0.15) × 1.19 = €${deP(ps[0]).toFixed(2)}`,d.fPrice);
+ok(d.status.includes('Day-ahead prices (Energy-Charts, DE-LU)')&&d.status.includes('no live source here'),'status names source and asks for gas price',d.status);
+ok(d.fGas.startsWith('–')&&d.fGas.includes('enter your price'),'gas asks for your price',d.fGas);
+const h1=await p.textContent('#h1');ok(h1==='When to heat · Germany','title shows Germany',h1);
+ok(await p.isVisible('#fee')&&(await p.textContent('#vatT')).includes('19'),'fee field and 19% VAT shown');
+const deApps=APPS.map(([n,h,k])=>{let bi=0,bc=Infinity;for(let i=0;i+h<=ps.length;i++){const c=ps.slice(i,i+h).reduce((s,r)=>s+deP(r),0)*k/h;if(c<bc-1e-9){bc=c;bi=i}}return [bi===0?'Now':when(ps[bi].t),'€'+bc.toFixed(2)]});
+d.ap.forEach((r,i)=>ok(r[1]===deApps[i][0]&&r[3]===deApps[i][1],`${r[0].split('\n')[0]}: ${deApps[i][0]}, ${deApps[i][1]}`,r));
+await p.fill('#fee','0.20');const fp=await p.textContent('#fPrice');ok(fp.startsWith('€'+((ps[0].pe-0.15+0.20)*1.19).toFixed(2)),'changing fees updates price',fp);
+await p.click('#sysHyb');let why=await p.textContent('#vwhy');ok(why.includes('Enter your gas price'),'hybrid without gas price asks for it',why);
+await p.fill('#pg','0.11');why=await p.textContent('#vwhy');const fg=await p.textContent('#fGas');
+ok(fg.includes('per kWh')&&fg.includes('€'+(0.11/0.9).toFixed(3)),'gas per kWh → heat cost /0.9',fg);
+ok(/Run on (gas|heat pump)/.test(why),'hybrid compares once gas price given',why);
+await ctx.close();
+
+console.log('\n[14] Switching country in the menu');
+({p,ctx,d,errs}=await page(b,{ls:{sys:'hp'}}));
+await p.selectOption('#cc','FR');await p.waitForTimeout(800);
+ok(ecCalls.includes('FR')&&(await p.textContent('#h1')).includes('France'),'France loads FR prices');
+ok((await p.textContent('#status')).includes('Energy-Charts, FR'),'status updated');
+await p.selectOption('#cc','NL');await p.waitForTimeout(800);
+ok(!(await p.isVisible('#fee'))&&(await p.textContent('#status')).includes('Gas prices (EnergyZero) · loaded'),'back to NL: EnergyZero gas, fee hidden');
+ok(!errs.length,'no script errors',errs);
+await ctx.close();
+
+console.log('\n[15] Energy-Charts down');
+({p,ctx,d,errs}=await page(b,{ls:{cc:'AT'},ec:'fail'}));
+ok(!errs.length&&d.status.includes('✗ Day-ahead prices')&&d.status.includes('404'),'failure reported',d.status);await ctx.close();
+
+console.log('\n[16] Picking and adding appliances');
+({p,ctx,d,errs}=await page(b,{ls:{sys:'hp'}}));
+const chips=await p.$$eval('#apPick .chip',c=>c.length);ok(chips>=15,`${chips} appliances to choose from`);
+await p.click('#apPick [data-id="dw"]');await p.click('#apPick [data-id="sa"]');
+let names=await p.$$eval('#apRows tr td:first-child b',x=>x.map(e=>e.textContent));
+ok(!names.includes('Dishwasher')&&names.includes('Sauna'),'toggle off dishwasher, on sauna',names);
+const saExp=(()=>{let bi=0,bc=Infinity;for(let i=0;i+2<=ps.length;i++){const c=(ps[i].pe+ps[i+1].pe)*5;if(c<bc-1e-9){bc=c;bi=i}}return ['€'+bc.toFixed(2),bi===0?'Now':when(ps[bi].t)]})();
+let saRow=await p.$$eval('#apRows tr',x=>x.map(r=>[...r.cells].map(c=>c.innerText.trim())).find(r=>r[0].startsWith('Sauna')));
+ok(saRow[3]===saExp[0]&&saRow[1]===saExp[1],`sauna 10 kWh/2 h: ${saExp[1]}, ${saExp[0]}`,saRow);
+await p.fill('#anN','Pool <b>heater</b>');await p.fill('#anH','3');await p.fill('#anK','4,5');await p.click('#apAdd button');
+names=await p.$$eval('#apRows tr td:first-child b',x=>x.map(e=>e.textContent));
+ok(names.includes('Pool <b>heater</b>'),'custom appliance added, name shown as text (not HTML)',names);
+await p.click('#apAdd button');ok((await p.textContent('#anErr')).includes('Give a name'),'empty form shows a hint');
+await p.fill('#anN','Too long');await p.fill('#anH','40');await p.fill('#anK','1');await p.click('#apAdd button');ok((await p.textContent('#anErr')).includes('1 to 12'),'over 12 hours refused');
+const saved=JSON.parse(await p.evaluate(()=>localStorage.getItem('whentoheat.v1')));
+ok(saved.custom.length===1&&saved.custom[0].kwh===4.5&&!saved.apps.includes('dw')&&saved.apps.includes('sa'),'choices and own appliance saved',saved);
+await p.click('#apPick .del');names=await p.$$eval('#apRows tr td:first-child b',x=>x.map(e=>e.textContent));
+ok(!names.some(n=>n.startsWith('Pool')),'custom appliance removed');
+for(const id of ['wm','td','ev','sa'])await p.click(`#apPick [data-id="${id}"]`);
+ok((await p.textContent('#apRows')).includes('Pick appliances'),'empty selection prompt');
+ok(!errs.length,'no script errors',errs);
 await ctx.close();
 
 await b.close();
