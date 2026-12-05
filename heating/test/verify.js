@@ -1,0 +1,190 @@
+// Functional test of heating/index.html with controlled data, checked against an independent calculation.
+// Run: node heating/test/verify.js   (needs Playwright with Chromium; all network calls are mocked)
+const {chromium}=require('playwright');
+const FILE='file://'+require('path').resolve(__dirname,'../index.html');
+const NOW=Date.parse('2026-12-05T10:20:00+01:00');           // Sat 10:20 Amsterdam
+const T0=Date.parse('2026-12-03T23:00:00Z');                 // Fri 00:00 local
+const H=3600e3;
+let fails=0, passes=0;
+const ok=(c,msg,extra='')=>{if(c){passes++;console.log('  ok  ',msg)}else{fails++;console.log('  FAIL',msg,extra)}};
+
+// ---- mock data ----
+const localHour=t=>Number(new Date(t).toLocaleString('en-GB',{timeZone:'Europe/Amsterdam',hour:'2-digit',hour12:false}))%24;
+const elec=[...Array(72)].map((_,i)=>{const t=T0+i*H,h=localHour(t);
+  let p=0.30; if(h>=17&&h<21)p=0.55; else if(h>=7&&h<9)p=0.42; else if(h>=2&&h<5)p=0.18; else if(h>=12&&h<15)p=0.24;
+  return {readingDate:new Date(t).toISOString().replace('.000',''),price:+(p+0.003*((i*7)%5)).toFixed(4)}});
+const gas=[...Array(72)].map((_,i)=>{const t=T0+i*H;return {readingDate:new Date(t).toISOString().replace('.000',''),price:t<Date.parse('2026-12-05T05:00:00Z')?0.98:1.05}});
+const temp=t=>2+4*Math.sin((localHour(t)-9)/24*2*Math.PI);
+function meteo(n){const time=[...Array(96)].map((_,i)=>Math.floor((T0+i*H)/1000));
+  const one={hourly:{time,temperature_2m:time.map(s=>temp(s*1000)),wind_speed_100m:time.map((s,i)=>5+(i%11)),shortwave_radiation:time.map(s=>{const h=localHour(s*1000);return h>9&&h<16?200:0})}};
+  return JSON.stringify([...Array(n)].map(()=>one))}
+
+async function page(b,{ls={},ez='ok',om='ok',em=null,flat=false}={}){
+  const ctx=await b.newContext({timezoneId:'Europe/Amsterdam',locale:'en-GB',viewport:{width:1280,height:1000}});
+  const p=await ctx.newPage();
+  const errs=[];p.on('pageerror',e=>errs.push(e.message));
+  await p.clock.setFixedTime(NOW);
+  await p.addInitScript(s=>localStorage.setItem('whentoheat.v1',s),JSON.stringify(ls));
+  await p.route('**/fonts.g*/**',r=>r.abort());
+  const json=(r,body,status=200)=>r.fulfill({status,contentType:'application/json',headers:{'access-control-allow-origin':'*'},body});
+  await p.route('**/api.energyzero.nl/**',r=>{
+    if(ez==='fail')return json(r,'{}',500);
+    const u=new URL(r.request().url()),gasReq=u.searchParams.get('usageType')==='2';
+    let P=gasReq?gas:elec; if(flat&&!gasReq)P=P.map(x=>({...x,price:0.30}));
+    const f=Date.parse(u.searchParams.get('fromDate')),t=Date.parse(u.searchParams.get('tillDate'));
+    json(r,JSON.stringify({Prices:P.filter(x=>{const d=Date.parse(x.readingDate);return d>=f&&d<=t})}))});
+  await p.route('**/api.open-meteo.com/**',r=>om==='fail'?json(r,'{"error":true}',429):json(r,meteo(new URL(r.request().url()).searchParams.get('latitude').split(',').length)));
+  await p.route('**/api.electricitymaps.com/**',r=>{
+    if(!em)return r.abort();
+    if(em==='bad')return json(r,'{"error":"Invalid auth-token"}',401);
+    const u=r.request().url();
+    if(u.includes('latest')&&u.includes('carbon'))return json(r,JSON.stringify({zone:'NL',carbonIntensity:321,datetime:new Date(NOW).toISOString()}));
+    if(u.includes('power-breakdown'))return json(r,JSON.stringify({renewablePercentage:41.6}));
+    if(u.includes('forecast'))return em==='noforecast'?json(r,'{}',403):json(r,JSON.stringify({forecast:[...Array(24)].map((_,i)=>({datetime:new Date(Math.floor(NOW/H)*H+i*H).toISOString(),carbonIntensity:300+i}))}));
+  });
+  await p.goto(FILE);
+  await p.waitForFunction(()=>!/Loading/.test(document.querySelector('#vword').textContent)&&document.querySelector('#status').children.length>=3,null,{timeout:10000}).catch(()=>{});
+  await p.waitForTimeout(300);
+  const d=await p.evaluate(()=>({
+    word:document.querySelector('#vword').textContent, why:document.querySelector('#vwhy').textContent,
+    fPrice:document.querySelector('#fPrice').innerText, fGas:document.querySelector('#fGas').innerText, fGreen:document.querySelector('#fGreen').innerText, fGreenL:document.querySelector('#fGreenL').innerText,
+    status:document.querySelector('#status').innerText,
+    wins:[...document.querySelectorAll('#wins tr')].map(tr=>[...tr.cells].map(c=>c.innerText.trim())),
+    apTitle:document.querySelector('#apTitle').textContent, apWhy:document.querySelector('#apWhy').textContent,
+    ap:[...document.querySelectorAll('#apRows tr')].map(tr=>[...tr.cells].map(c=>c.innerText.trim())),
+    strip:[...document.querySelectorAll('#pstrip div')].map(d=>d.className),
+    thGreen:document.querySelector('#thGreen').textContent,
+    svgKids:document.querySelector('#chart').children.length,
+    sw:document.documentElement.scrollWidth}));
+  return {p,ctx,d,errs};
+}
+
+// ---- independent expectations ----
+const h0=Math.floor(NOW/H)*H;
+const ps=elec.map(x=>({t:Date.parse(x.readingDate),pe:x.price})).filter(x=>x.t>=h0);
+const fmt=t=>new Date(t).toLocaleTimeString('nl-NL',{timeZone:'Europe/Amsterdam',hour:'2-digit',minute:'2-digit'});
+const dayOf=t=>new Date(t).toLocaleDateString('en-GB',{timeZone:'Europe/Amsterdam'});
+const wd=t=>new Date(t).toLocaleDateString('en-GB',{timeZone:'Europe/Amsterdam',weekday:'short'});
+const when=t=>(dayOf(t)!==dayOf(NOW)?wd(t)+' ':'')+fmt(t);
+const APPS=[['Dishwasher',3,0.9],['Washing machine',2,0.7],['Tumble dryer',2,1.2],['EV charging',4,20]];
+const expApps=APPS.map(([n,h,k])=>{let best=Infinity,bi=0;for(let i=0;i+h<=ps.length;i++){const c=ps.slice(i,i+h).reduce((s,r)=>s+r.pe,0)*k/h;if(c<best-1e-9){best=c;bi=i}}
+  const now=ps.slice(0,h).reduce((s,r)=>s+r.pe,0)*k/h;return {n,start:bi===0?'Now':when(ps[bi].t),ready:when(ps[bi].t+h*H),best:'€'+best.toFixed(2),now:'€'+now.toFixed(2),save:now-best>=.005?'€'+(now-best).toFixed(2):'–'}});
+const sorted=ps.map(r=>r.pe).sort((a,b)=>a-b),q=f=>sorted[Math.floor(f*(sorted.length-1))],mean=sorted.reduce((s,x)=>s+x,0)/sorted.length;
+const expLvl=ps.map(r=>r.pe>=q(.75)&&r.pe>mean*1.05?'peak':r.pe<=q(.25)&&r.pe<mean*.95?'low':'mid');
+const cop=T=>Math.max(1.6,Math.min(5.5,0.42*308/(35-T)));
+function expAdvice(sys){
+  const rows=ps.map(r=>{const T=temp(r.t),c=sys==='el'||sys==='gas'?1:cop(T),e=r.pe/c,g=(r.t<Date.parse('2026-12-05T05:00:00Z')?0.98:1.05)/(9.77*0.9);
+    const src=sys==='hyb'&&g<e?'g':'e';return {cost:src==='g'?g:e,src,e,g}});
+  const c=rows.map(r=>r.cost),lo=Math.min(...c),hi=Math.max(...c);
+  const s=rows.map(r=>(r.cost-lo)/(hi-lo)),ss=[...s].sort((a,b)=>a-b),qq=f=>ss[Math.floor(f*(ss.length-1))];
+  return rows.map((r,i)=>({...r,adv:s[i]<=qq(1/3)?'heat':s[i]>=qq(2/3)&&qq(2/3)>qq(1/3)?'hold':'norm'}));
+}
+const WORD={heat:'Heat now',norm:'Normal heating',hold:'Hold off'};
+
+(async()=>{
+const b=await chromium.launch();
+
+console.log('\n[1] Heat pump, all sources OK');
+let {p,ctx,d,errs}=await page(b,{ls:{sys:'hp'}});
+ok(!errs.length,'no script errors',errs);
+ok(d.status.split('\n').every(l=>l.startsWith('✓')),'all data sources loaded',d.status);
+let ea=expAdvice('hp');
+ok(d.word===WORD[ea[0].adv],`verdict = ${WORD[ea[0].adv]}`,d.word);
+ok(d.fPrice.startsWith('€'+ps[0].pe.toFixed(2)),'electricity now shown',d.fPrice);
+ok(d.fGas.startsWith('€1.05')&&d.fGas.includes('€'+(1.05/8.793).toFixed(3)),'gas now + per kWh heat',d.fGas);
+const advSeq=d.wins.map(r=>r[1].split('\n')[0]);
+const expBlocks=[];ea.forEach(r=>{const tag={heat:'Heat',norm:'Normal',hold:'Hold off'}[r.adv];if(expBlocks[expBlocks.length-1]!==tag)expBlocks.push(tag)});
+ok(JSON.stringify(advSeq)===JSON.stringify(expBlocks),'window table advice sequence matches',[advSeq,expBlocks]);
+ok(d.svgKids>50,'chart drawn');
+ok(d.sw<=1280,'no horizontal overflow');
+console.log('    verdict:',d.word,'|',d.why);
+
+console.log('\n[2] Appliances vs brute force');
+expApps.forEach((e,i)=>{const r=d.ap[i]||[];ok(r[0]?.startsWith(e.n)&&r[1]===e.start&&r[2]===e.ready&&r[3]===e.best&&r[4]===e.now&&r[5]===e.save,`${e.n}: start ${e.start}, ready ${e.ready}, ${e.best} vs ${e.now}, save ${e.save}`,r)});
+ok(JSON.stringify(d.strip)===JSON.stringify(expLvl),'peak/cheap strip matches quartiles',[d.strip.join(','),expLvl.join(',')]);
+const firstPeak=ps.findIndex((_,i)=>expLvl[i]==='peak');
+ok(d.apTitle.includes('avoid '+fmt(ps[firstPeak].t)),`title avoids from ${fmt(ps[firstPeak].t)}`,d.apTitle);
+console.log('    ',d.apTitle,'|',d.apWhy);
+await ctx.close();
+
+console.log('\n[3] Hybrid heat pump');
+({p,ctx,d,errs}=await page(b,{ls:{sys:'hyb'}}));
+ea=expAdvice('hyb');
+ok(!errs.length,'no script errors',errs);
+ok(d.word===WORD[ea[0].adv],`verdict = ${WORD[ea[0].adv]}`,d.word);
+ok(d.why.includes('Run on '+(ea[0].src==='g'?'gas':'heat pump')),`runs on ${ea[0].src==='g'?'gas':'heat pump'} now`,d.why);
+const gasHours=ea.filter(r=>r.src==='g').length;
+const tableGas=d.wins.filter(r=>r[1].includes('on gas')).length;
+ok((gasHours>0)===(tableGas>0),`gas chosen in ${gasHours} hours, table shows ${tableGas} gas blocks`);
+ea.forEach(r=>{if((r.src==='g')!==(r.g<r.e))fails++});
+await ctx.close();
+
+console.log('\n[4] Electric heaters and gas boiler');
+({p,ctx,d,errs}=await page(b,{ls:{sys:'el'}}));
+ea=expAdvice('el');ok(d.word===WORD[ea[0].adv]&&!errs.length,`electric: verdict ${WORD[ea[0].adv]}`,d.word);await ctx.close();
+({p,ctx,d,errs}=await page(b,{ls:{sys:'gas'}}));
+ok(d.word==='Heat as usual'&&d.wins[0][1].match(/Cheap power|Normal|Pricey power/)&&!errs.length,'gas: heat as usual, table labelled by power price',[d.word,d.wins[0]]);
+await ctx.close();
+
+console.log('\n[5] Fixed contract prices');
+({p,ctx,d,errs}=await page(b,{ls:{sys:'hp',pe:'0,27',pg:'1.40'}}));
+ok(d.fPrice.includes('€0.27')&&d.fPrice.includes('your price'),'comma decimal accepted for electricity',d.fPrice);
+ok(d.fGas.includes('€1.40')&&d.fGas.includes('€'+(1.40/8.793).toFixed(3)),'fixed gas used',d.fGas);
+ok(d.apTitle==='Appliances: any time'&&d.ap.every(r=>r[1]==='Any time'),'appliances: any time',d.apTitle);
+ok(d.status.includes('using your fixed price'),'status notes fixed price');
+await ctx.close();
+
+console.log('\n[6] Flat dynamic prices');
+({p,ctx,d,errs}=await page(b,{ls:{sys:'el'},flat:true}));
+ok(d.word==='Normal heating','flat → normal heating',d.word);
+ok(d.apTitle==='Appliances: no real peaks','flat → no real peaks',d.apTitle);
+await ctx.close();
+
+console.log('\n[7] Price API down');
+({p,ctx,d,errs}=await page(b,{ls:{sys:'hp'},ez:'fail'}));
+ok(!errs.length,'no script errors',errs);
+ok(d.status.includes('✗ Electricity prices')&&d.status.includes('HTTP 500'),'status shows price failure',d.status);
+ok(d.apWhy.includes('Waiting'),'appliances wait for prices');
+ok(d.fPrice.startsWith('–'),'price shows dash');
+await ctx.close();
+
+console.log('\n[8] Weather API down');
+({p,ctx,d,errs}=await page(b,{ls:{sys:'hp'},om:'fail'}));
+ok(!errs.length&&d.status.includes('✗ Wind'),'weather failure reported, page still works',d.status);
+ok(['Heat now','Normal heating','Hold off'].includes(d.word),'still gives advice from prices',d.word);
+await ctx.close();
+
+console.log('\n[9] Everything down');
+({p,ctx,d,errs}=await page(b,{ls:{sys:'hp'},ez:'fail',om:'fail'}));
+ok(!errs.length&&d.word==='No data','no data state',d.word);
+await ctx.close();
+
+console.log('\n[10] Electricity Maps key');
+({p,ctx,d,errs}=await page(b,{ls:{sys:'hp',key:'test'},em:'ok'}));
+ok(d.fGreenL==='Grid CO₂ now'&&d.fGreen.startsWith('321 g')&&d.fGreen.includes('42% renewable'),'live CO₂ shown',d.fGreen);
+ok(d.thGreen==='CO₂ g/kWh'&&d.status.includes('live and forecast'),'forecast used for column',d.status);
+ea=expAdvice('hp');ok(d.word===WORD[ea[0].adv],'advice unchanged by CO₂ data (cost only)',d.word);
+await ctx.close();
+({p,ctx,d,errs}=await page(b,{ls:{sys:'hp',key:'test'},em:'noforecast'}));
+ok(d.status.includes('forecast not in your plan'),'free plan without forecast handled',d.status);await ctx.close();
+({p,ctx,d,errs}=await page(b,{ls:{sys:'hp',key:'bad'},em:'bad'}));
+ok(!errs.length&&d.status.includes('✗ Electricity Maps')&&d.status.includes('401'),'bad key reported',d.status);await ctx.close();
+
+console.log('\n[11] Interaction: switching heating type and typing a price');
+({p,ctx,d,errs}=await page(b,{ls:{sys:'hp'}}));
+await p.click('#sysHyb');ok(await p.getAttribute('#sysHyb','aria-pressed')==='true','hybrid button toggles');
+await p.fill('#pe','0.20');const t1=await p.textContent('#fPrice');ok(t1.includes('€0.20'),'typing a price updates instantly',t1);
+await p.fill('#pe','');const t2=await p.textContent('#fPrice');ok(t2.includes('€'+ps[0].pe.toFixed(2)),'clearing returns to live price',t2);
+ok(JSON.parse(await p.evaluate(()=>localStorage.getItem('whentoheat.v1'))).sys==='hyb','choice saved for next visit');
+{await p.locator('#chart').scrollIntoViewIfNeeded();const bb=await p.locator('#chart').boundingBox();await p.mouse.move(bb.x+bb.width*0.4,bb.y+20);await p.mouse.move(bb.x+bb.width*0.5,bb.y+20);}const tip=await p.textContent('#tip');return [b.x,b.y,b.width,scrollY,document.activeElement.id]}));ok(/€/.test(tip),'hover tooltip shows hour details',tip);
+await ctx.close();
+
+console.log('\n[12] Phone width');
+({p,ctx,d,errs}=await page(b,{ls:{sys:'hyb'}}));await p.setViewportSize({width:375,height:800});await p.waitForTimeout(300);
+ok(await p.evaluate(()=>document.documentElement.scrollWidth)<=375,'no sideways scroll at 375px');
+const clip=await p.evaluate(()=>[...document.querySelectorAll('.scroll')].map(s=>s.scrollWidth-s.clientWidth));ok(clip.every(x=>x<=1),'tables fit without scrolling',clip);
+await ctx.close();
+
+await b.close();
+console.log(`\n${passes} passed, ${fails} failed`);
+})();
