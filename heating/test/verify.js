@@ -336,6 +336,67 @@ console.log('\n[18] AI appliance look-up (real SDK, mocked Anthropic API)');
   }
 }
 
+console.log('\n[19] Look-up with other AI services (mocked APIs)');
+{
+  const ans={name:'Infrared sauna 2p',programme:'45 min session',hours:1.2,kwh_per_run:2.1,peak_kw:1.8,night_ok:false,delay_start:false,runs_per_week:2,annual_kwh:null,summary:'Draws full power while heating.',confidence:'medium',sources:[]};
+  const txt='```json\n'+JSON.stringify(ans)+'\n```';
+  const cors={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'POST, OPTIONS'};
+  const replies={
+    openai:{host:'api.openai.com',ok:{status:'completed',output:[{type:'web_search_call',id:'ws_1',status:'completed'},{type:'message',role:'assistant',content:[{type:'output_text',text:txt,annotations:[{type:'url_citation',url:'https://example.com/sauna',title:'Sauna specs'}]}]}]}},
+    gemini:{host:'generativelanguage.googleapis.com',ok:{candidates:[{finishReason:'STOP',content:{parts:[{text:txt}]},groundingMetadata:{groundingChunks:[{web:{uri:'https://example.com/g',title:'example.com'}}]}}]}},
+    openrouter:{host:'openrouter.ai',ok:{choices:[{finish_reason:'stop',message:{role:'assistant',content:txt,annotations:[{type:'url_citation',url_citation:{url:'https://example.com/or',title:'OR source'}}]}}]}}};
+  async function run(ai,mode,models){
+    const ctx=await b.newContext({timezoneId:'Europe/Amsterdam',viewport:{width:1280,height:1000}});const p=await ctx.newPage();
+    const errs=[];p.on('pageerror',e=>errs.push(e.message));
+    await p.clock.setFixedTime(NOW);
+    await p.addInitScript(([ai,m])=>localStorage.setItem('whentoheat.v1',JSON.stringify({ai,keys:{[ai]:'k-'+ai},models:m||{}})),[ai,models]);
+    await p.route('**/fonts.g*/**',r=>r.abort());
+    for(const h of ['api.energyzero.nl','api.open-meteo.com'])await p.route(`**/${h}/**`,r=>r.fulfill({status:500,headers:{'access-control-allow-origin':'*'},body:'{}'}));
+    const reqs=[];
+    await p.route(`**/${replies[ai].host}/**`,r=>{
+      if(r.request().method()==='OPTIONS')return r.fulfill({status:204,headers:cors});
+      reqs.push({url:r.request().url(),hd:r.request().headers(),body:JSON.parse(r.request().postData())});
+      const J=(st,o)=>r.fulfill({status:st,contentType:'application/json',headers:cors,body:JSON.stringify(o)});
+      if(mode==='badkey')return J(ai==='gemini'?400:401,{error:{code:400,message:ai==='gemini'?'API key not valid. Please pass a valid API key.':'Incorrect API key provided'}});
+      if(mode==='nomodel')return J(404,{error:{message:'model not found'}});
+      return J(200,replies[ai].ok);
+    });
+    await p.goto(FILE);await p.waitForTimeout(400);
+    await p.fill('#luQ','infrared sauna');await p.click('#luBtn');
+    await p.waitForFunction(()=>!document.querySelector('#luBtn').disabled,null,{timeout:15000});
+    const R={p,ctx,errs,reqs,msg:await p.textContent('#luMsg'),card:await p.$eval('#luOut',x=>x.innerHTML)};
+    return R;
+  }
+  for(const ai of ['openai','gemini','openrouter']){
+    let R=await run(ai,'ok');const q=R.reqs[0];
+    ok(!R.errs.length&&R.reqs.length===1,`${ai}: one request, no errors`,R.errs);
+    ok(R.card.includes('Infrared sauna 2p')&&R.card.includes('2.10 kWh')&&R.card.includes('better not'),`${ai}: result card from fenced JSON`,R.msg);
+    ok(R.card.includes('https://example.com/'),`${ai}: web sources shown`);
+    if(ai==='openai')ok(q.hd.authorization==='Bearer k-openai'&&q.body.model==='gpt-5'&&q.body.tools[0].type==='web_search'&&/Appliance: infrared sauna/.test(q.body.input),'openai: Responses API with web search and key');
+    if(ai==='gemini')ok(/models\/gemini-2\.5-flash:generateContent\?key=k-gemini/.test(q.url)&&'google_search' in q.body.tools[0]&&q.body.systemInstruction,'gemini: generateContent with Google Search grounding');
+    if(ai==='openrouter')ok(q.hd.authorization==='Bearer k-openrouter'&&q.body.plugins[0].id==='web'&&q.body.messages[0].role==='system','openrouter: chat completions with web plugin');
+    await R.p.click('#luAdd');
+    const sv=JSON.parse(await R.p.evaluate(()=>localStorage.getItem('whentoheat.v1')));const c=sv.custom.at(-1);
+    ok(c&&c.h===2&&c.kwh===2.1&&c.night===false,`${ai}: added (1.2 h → 2 h, daytime only)`,c);
+    await R.ctx.close();
+    R=await run(ai,'badkey');ok(/API key was not accepted/.test(R.msg),`${ai}: bad key explained`,R.msg);await R.ctx.close();
+  }
+  let R=await run('openrouter','nomodel',{openrouter:'mistralai/foo'});
+  ok(R.reqs[0].body.model==='mistralai/foo'&&/Model “mistralai\/foo” was not found/.test(R.msg),'custom model used; unknown model explained',R.msg);
+  // switching service keeps each key separately; old single-key setting is kept for Claude
+  await R.p.selectOption('#aiP','claude');
+  ok(await R.p.inputValue('#akey')===''&&(await R.p.getAttribute('#akey','placeholder')).startsWith('sk-ant'),'switching service shows that service\'s key');
+  await R.p.fill('#akey','sk-ant-x');await R.p.selectOption('#aiP','openrouter');
+  ok(await R.p.inputValue('#akey')==='k-openrouter'&&await R.p.inputValue('#aiM')==='mistralai/foo','keys and models kept per service');
+  await R.ctx.close();
+  const ctx=await b.newContext();const p=await ctx.newPage();
+  await p.addInitScript(()=>localStorage.setItem('whentoheat.v1',JSON.stringify({akey:'sk-ant-old'})));
+  await p.route('**/*',r=>r.request().url().startsWith('file:')?r.continue():r.abort());
+  await p.goto(FILE);
+  ok(await p.inputValue('#akey')==='sk-ant-old'&&await p.inputValue('#aiP')==='claude','key saved by the previous version still works');
+  await ctx.close();
+}
+
 await b.close();
 console.log(`\n${passes} passed, ${fails} failed`);
 })();

@@ -148,7 +148,7 @@ a{color:inherit}
       <div class="nm"><label for="luQ">Not sure of the numbers? Look an appliance up with AI</label><input type="text" id="luQ" maxlength="120" autocomplete="off" placeholder="e.g. Bosch Serie 6 SMS6ZCI42E dishwasher, or 'infrared sauna 2 person'"></div>
       <button type="submit" id="luBtn">Look up</button>
     </form>
-    <p class="hint" id="luMsg" role="status">Claude searches the web for the appliance's energy use, run time and whether it can run at night. Needs your Anthropic API key in the settings panel.</p>
+    <p class="hint" id="luMsg" role="status">An AI with web search finds the appliance's energy use, run time and whether it can run at night. Choose Claude, ChatGPT, Gemini or OpenRouter and add your API key in the settings panel.</p>
     <div id="luOut"></div>
   </div>
   <div class="scroll" style="margin-top:12px"><table class="apt">
@@ -201,9 +201,13 @@ a{color:inherit}
       <p class="hint">Free key at <a href="https://portal.electricitymaps.com/" rel="noopener">portal.electricitymaps.com</a>. Stored only in this browser. Shown for information only; the advice is based on price. Without it, renewable share is estimated from the wind and sun forecast.</p>
     </div>
     <div class="field">
-      <label for="akey">Anthropic API key (optional, for appliance look-up)</label>
-      <input type="password" id="akey" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
-      <p class="hint">Get one at <a href="https://platform.claude.com/settings/keys" rel="noopener">platform.claude.com</a>; give it a low spend limit. Stored only in this browser and sent only to api.anthropic.com. A look-up uses Claude Opus 5.5 with up to 5 web searches, roughly 10 to 30 cents on your Anthropic bill.</p>
+      <label for="aiP">AI for appliance look-up (optional)</label>
+      <select id="aiP"></select>
+      <label for="akey" style="margin-top:8px">API key</label>
+      <input type="password" id="akey" autocomplete="off" spellcheck="false">
+      <label for="aiM" style="margin-top:8px">Model</label>
+      <input type="text" id="aiM" autocomplete="off" spellcheck="false">
+      <p class="hint" id="aiHint"></p>
     </div>
     <ul class="status" id="status"></ul>
   </div>
@@ -247,8 +251,9 @@ const C=[ // bidding zone (Energy-Charts), VAT on household electricity, Electri
  {cc:'HU',n:'Hungary',bzn:'HU',vat:.27,em:'HU',ll:[47.2,19.4]},
  {cc:'SI',n:'Slovenia',bzn:'SI',vat:.22,em:'SI',ll:[46.1,14.8]},
  {cc:'IT',n:'Italy North',bzn:'IT-North',vat:.10,em:'IT-NO',ll:[45.5,9.2]}];
-const st={cc:'NL',sys:'hp',key:'',pe:'',pg:'',fee:'',apps:['dw','wm','td','ev'],custom:[],quiet:true,akey:''};
+const st={cc:'NL',sys:'hp',key:'',pe:'',pg:'',fee:'',apps:['dw','wm','td','ev'],custom:[],quiet:true,ai:'claude',keys:{},models:{}};
 try{Object.assign(st,JSON.parse(localStorage.getItem(LS)||'{}'))}catch(e){}
+if(st.akey){st.keys={...st.keys,claude:st.keys?.claude||st.akey};delete st.akey} // key field of the first version
 const cty=()=>C.find(c=>c.cc===st.cc)||C[0];
 const isNL=()=>cty().cc==='NL';
 if(!Array.isArray(st.apps))st.apps=['dw','wm','td','ev'];if(!Array.isArray(st.custom))st.custom=[];
@@ -589,10 +594,34 @@ const LU_SCHEMA={type:'object',additionalProperties:false,
 const LU_SYSTEM='You research the electricity use of household appliances for a page that schedules them into cheap electricity hours. Use web search: prefer the manufacturer\'s data sheet, the EU energy label (EPREL) and reputable tests. When the exact model is not found, use typical values for that type and say so, with confidence "low" or "medium". Figures are for one typical run of the most common programme. Answer only with the JSON object.';
 const LU_JSON_HINT=' Reply with only a JSON object with exactly these keys: '+LU_SCHEMA.required.join(', ')+'. Use null for unknown numbers.';
 
+// Look-up services. Model ids are defaults; any model the service offers can be typed in the settings.
+const AI={
+  claude:{n:'Claude (Anthropic)',model:'claude-opus-5-5',host:'api.anthropic.com',ph:'sk-ant-…',keys:'https://platform.claude.com/settings/keys',
+    cost:'Claude Opus 5.5 with up to 5 web searches costs roughly 10 to 30 cents a look-up.'},
+  openai:{n:'ChatGPT (OpenAI)',model:'gpt-5',host:'api.openai.com',ph:'sk-…',keys:'https://platform.openai.com/api-keys',
+    cost:'Uses the Responses API with web search; a look-up typically costs a few cents to about 10 cents.'},
+  gemini:{n:'Gemini (Google)',model:'gemini-2.5-flash',host:'generativelanguage.googleapis.com',ph:'AIza…',keys:'https://aistudio.google.com/apikey',
+    cost:'Uses Grounding with Google Search; within the free tier this can cost nothing.'},
+  openrouter:{n:'OpenRouter (many models)',model:'openai/gpt-5',host:'openrouter.ai',ph:'sk-or-…',keys:'https://openrouter.ai/keys',
+    cost:'Any model on OpenRouter, e.g. anthropic/…, google/…, mistralai/…; web search costs a few cents on top of the model.'}};
+const aiName=()=>AI[st.ai].n.replace(/ \(.*/,'');
+const aiKey=()=>(st.keys||{})[st.ai]||'';
+const aiModel=()=>(st.models||{})[st.ai]||AI[st.ai].model;
+class LuError extends Error{constructor(m,status){super(m);this.status=status}}
+async function postJSON(url,headers,body){
+  let r;
+  try{r=await fetch(url,{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify(body)})}
+  catch(e){throw new LuError(`Could not reach ${new URL(url).host}. Check your connection.`,0)}
+  const j=await r.json().catch(()=>null);
+  if(!r.ok){const e=(Array.isArray(j)?j[0]:j)?.error;throw new LuError(typeof e==='string'?e:(e?.message||`HTTP ${r.status}`),r.status)}
+  return j;
+}
 function parseLookup(res){
-  if(res.stop_reason==='refusal')throw Error('Claude declined this request.');
+  if(res.stop_reason==='refusal')throw Error(aiName()+' declined this request.');
   if(res.stop_reason==='max_tokens')throw Error('The answer was cut off. Try a shorter description.');
-  const text=res.content.filter(b=>b.type==='text').map(b=>b.text).join('');
+  return parseText(res.content.filter(b=>b.type==='text').map(b=>b.text).join(''));
+}
+function parseText(text,found=[]){
   const a=text.indexOf('{'),z=text.lastIndexOf('}');
   if(a<0||z<a)throw Error('No usable answer came back. Try again.');
   const o=JSON.parse(text.slice(a,z+1));
@@ -600,18 +629,49 @@ function parseLookup(res){
   const r={name:String(o.name||'').trim().slice(0,30),programme:String(o.programme||''),hours:pos(o.hours),kwh:pos(o.kwh_per_run),peak:pos(o.peak_kw),
     night:!!o.night_ok,delay:!!o.delay_start,perWeek:pos(o.runs_per_week),annual:pos(o.annual_kwh),summary:String(o.summary||''),
     confidence:['low','medium','high'].includes(o.confidence)?o.confidence:'low',
-    sources:(Array.isArray(o.sources)?o.sources:[]).filter(x=>x&&/^https?:\/\//i.test(String(x.url))).slice(0,5).map(x=>({title:String(x.title||x.url),url:String(x.url)}))};
-  if(!r.name||!r.hours||!r.kwh)throw Error('Claude could not find run time and energy use for this appliance.');
+    sources:[...(Array.isArray(o.sources)?o.sources:[]),...found].filter((x,i,l)=>x&&/^https?:\/\//i.test(String(x.url))&&l.findIndex(y=>y&&y.url===x.url)===i).slice(0,5).map(x=>({title:String(x.title||x.url),url:String(x.url)}))};
+  if(!r.name||!r.hours||!r.kwh)throw Error(aiName()+' could not find run time and energy use for this appliance.');
   return r;
 }
-async function lookup(q){
+const userText=q=>`Appliance: ${q}.`+LU_JSON_HINT;
+async function lookupOpenAI(q){
+  const j=await postJSON('https://api.openai.com/v1/responses',{authorization:'Bearer '+aiKey()},
+    {model:aiModel(),instructions:LU_SYSTEM,input:userText(q),tools:[{type:'web_search'}]});
+  if(j.status==='incomplete')throw Error('The answer was cut off. Try a shorter description.');
+  const parts=(j.output||[]).filter(o=>o.type==='message').flatMap(o=>o.content||[]);
+  if(parts.some(c=>c.type==='refusal'))throw Error(aiName()+' declined this request.');
+  const out=parts.filter(c=>c.type==='output_text');
+  const found=out.flatMap(c=>c.annotations||[]).filter(a=>a.type==='url_citation').map(a=>({title:a.title,url:a.url}));
+  return parseText(out.map(c=>c.text).join('')||j.output_text||'',found);
+}
+async function lookupGemini(q){
+  const j=await postJSON(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(aiModel())}:generateContent?key=${encodeURIComponent(aiKey())}`,{},
+    {systemInstruction:{parts:[{text:LU_SYSTEM}]},contents:[{role:'user',parts:[{text:userText(q)}]}],tools:[{google_search:{}}]});
+  const c=(j.candidates||[])[0];
+  if(!c)throw Error(aiName()+' declined this request.');
+  if(c.finishReason==='MAX_TOKENS')throw Error('The answer was cut off. Try a shorter description.');
+  if(/SAFETY|BLOCK|PROHIBITED/.test(c.finishReason||''))throw Error(aiName()+' declined this request.');
+  const found=(c.groundingMetadata?.groundingChunks||[]).map(g=>g.web).filter(Boolean).map(w=>({title:w.title,url:w.uri}));
+  return parseText((c.content?.parts||[]).map(x=>x.text||'').join(''),found);
+}
+async function lookupOpenRouter(q){
+  const j=await postJSON('https://openrouter.ai/api/v1/chat/completions',{authorization:'Bearer '+aiKey()},
+    {model:aiModel(),plugins:[{id:'web'}],messages:[{role:'system',content:LU_SYSTEM},{role:'user',content:userText(q)}]});
+  const c=(j.choices||[])[0];
+  if(!c)throw Error('No usable answer came back. Try again.');
+  if(c.finish_reason==='length')throw Error('The answer was cut off. Try a shorter description.');
+  const found=(c.message?.annotations||[]).filter(a=>a.type==='url_citation').map(a=>a.url_citation||a).map(a=>({title:a.title,url:a.url}));
+  return parseText(String(c.message?.content||''),found);
+}
+function lookup(q){return({claude:lookupClaude,openai:lookupOpenAI,gemini:lookupGemini,openrouter:lookupOpenRouter})[st.ai](q)}
+async function lookupClaude(q){
   if(!Anthropic)Anthropic=(await import(SDK_URL)).default;
-  const client=new Anthropic({apiKey:st.akey,dangerouslyAllowBrowser:true});
+  const client=new Anthropic({apiKey:aiKey(),dangerouslyAllowBrowser:true});
   const ask=async structured=>{
     const messages=[{role:'user',content:`Appliance: ${q}`+(structured?'':LU_JSON_HINT)}];
     for(let i=0;i<4;i++){
       const res=await client.beta.messages.create({
-        model:'claude-opus-5-5',max_tokens:16000,
+        model:aiModel(),max_tokens:16000,
         betas:['server-side-fallback-2026-07-01'],fallbacks:'default',
         system:LU_SYSTEM,
         tools:[{type:'web_search_20260318',name:'web_search',max_uses:5}],
@@ -630,6 +690,13 @@ async function lookup(q){
   }
 }
 function luError(e){
+  if(e instanceof LuError){
+    const n=AI[st.ai].n.replace(/ \(.*/,'');
+    if(e.status===401||e.status===403||/api key/i.test(e.message))return `Your ${n} API key was not accepted (or may not use this model). Check it in the settings panel.`;
+    if(e.status===429)return `Rate limited or out of credit at ${n}: ${e.message}`;
+    if(e.status===404)return `Model “${aiModel()}” was not found at ${n}. Check the model name in the settings panel.`;
+    return e.status?`${n} error ${e.status}: ${e.message}`:e.message;
+  }
   if(!Anthropic||!(e instanceof Anthropic.APIError))return e?.message||'Look-up failed.';
   if(e instanceof Anthropic.AuthenticationError)return 'Your Anthropic API key was not accepted. Check it in the settings panel.';
   if(e instanceof Anthropic.PermissionDeniedError)return 'This API key may not use this model or web search.';
@@ -652,10 +719,10 @@ $('#luForm').addEventListener('submit',async e=>{
   e.preventDefault();
   const q=$('#luQ').value.trim();
   if(!q){$('#luMsg').textContent='Type an appliance first.';return}
-  if(!st.akey){$('#luMsg').textContent='Add your Anthropic API key in the settings panel first.';$('#akey').focus();return}
+  if(!aiKey()){$('#luMsg').textContent=`Add your ${AI[st.ai].n} API key in the settings panel first.`;$('#akey').focus();return}
   const btn=$('#luBtn');btn.disabled=true;$('#luOut').innerHTML='';
-  const t0=Date.now(),tick=setInterval(()=>{$('#luMsg').textContent=`Researching “${q}” on the web… ${Math.round((Date.now()-t0)/1000)} s (usually under a minute)`},1000);
-  $('#luMsg').textContent=`Researching “${q}” on the web…`;
+  const t0=Date.now(),tick=setInterval(()=>{$('#luMsg').textContent=`${aiName()} is researching “${q}” on the web… ${Math.round((Date.now()-t0)/1000)} s (usually under a minute)`},1000);
+  $('#luMsg').textContent=`${aiName()} is researching “${q}” on the web…`;
   try{const r=await lookup(q);renderLookup(r);$('#luMsg').textContent='Check the figures, then add it to your list.'}
   catch(err){$('#luMsg').textContent=luError(err)}
   finally{clearInterval(tick);btn.disabled=false}
@@ -666,8 +733,18 @@ $('#luOut').addEventListener('click',e=>{
   st.custom.push({id,n:r.name,d:`${r.programme||'looked up'}, ${r.kwh.toFixed(2)} kWh`,h,kwh:r.kwh,custom:true,night:r.night});st.apps.push(id);
   save();render();$('#luMsg').textContent=`Added ${r.name}.`;$('#luOut').innerHTML='';luLast=null;
 });
-$('#akey').value=st.akey;
-$('#akey').addEventListener('input',e=>{st.akey=e.target.value.trim();save()});
+if(!AI[st.ai])st.ai='claude';
+$('#aiP').innerHTML=Object.entries(AI).map(([k,v])=>`<option value="${k}">${v.n}</option>`).join('');
+function showAI(){
+  const a=AI[st.ai];$('#aiP').value=st.ai;
+  $('#akey').value=aiKey();$('#akey').placeholder=a.ph;
+  $('#aiM').value=(st.models||{})[st.ai]||'';$('#aiM').placeholder=a.model;
+  $('#aiHint').innerHTML=`Get a key at <a href="${a.keys}" rel="noopener">${new URL(a.keys).host}</a> and give it a low spend limit. Stored only in this browser and sent only to ${a.host}. ${a.cost} Leave the model empty for ${a.model}.`;
+}
+showAI();
+$('#aiP').addEventListener('change',e=>{st.ai=e.target.value;save();showAI()});
+$('#akey').addEventListener('input',e=>{st.keys={...st.keys,[st.ai]:e.target.value.trim()};save()});
+$('#aiM').addEventListener('input',e=>{st.models={...st.models,[st.ai]:e.target.value.trim()};save()});
 let kt;$('#key').addEventListener('input',e=>{clearTimeout(kt);kt=setTimeout(async()=>{st.key=e.target.value.trim();save();await loadEm().catch(()=>{});render()},600)});
 
 let gen=0;
