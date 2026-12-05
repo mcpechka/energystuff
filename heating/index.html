@@ -190,7 +190,7 @@ a{color:inherit}
   <h2>How the advice is made</h2>
   <p>Your house stores heat. Run the heating harder when heat is cheap, then let the house coast through expensive hours. Everything is compared per <b>kWh of heat</b> delivered to the house, so electricity and gas can be put side by side.</p>
   <ul>
-    <li><b>Countries</b>: the Netherlands uses EnergyZero's all-in dynamic electricity and gas prices. Other countries use the day-ahead market price for their bidding zone from Energy-Charts (Fraunhofer ISE), plus your taxes and fees and that country's VAT. There is no free hourly gas price outside the Netherlands, so enter your own gas price to compare with gas. The wind-and-sun renewable estimate is for the Netherlands only; elsewhere add an Electricity Maps key to see the grid mix.</li>
+    <li><b>Countries</b>: the Netherlands uses EnergyZero's all-in dynamic electricity and gas prices. Other countries use the day-ahead market price for their bidding zone from <a href="https://energy-charts.info" rel="noopener">Energy-Charts</a> (Fraunhofer ISE, data CC BY 4.0, refreshed every two hours), plus your taxes and fees and that country's VAT. There is no free hourly gas price outside the Netherlands, so enter your own gas price to compare with gas. The wind-and-sun renewable estimate is for the Netherlands only; elsewhere add an Electricity Maps key to see the grid mix.</li>
     <li><b>Electricity</b>: the hourly dynamic price incl. VAT, or your own fixed price. Tomorrow's prices appear around 13:00. Divided by the heat pump's efficiency (or by 1 for electric heaters).</li>
     <li><b>Gas</b>: the dynamic gas price per m³ incl. VAT from EnergyZero, or your own. It changes once a day, at 06:00. One m³ of Dutch gas holds about 9.77 kWh, and a condensing boiler turns about 90% of that into heat: roughly 8.8 kWh of heat per m³, and 202 g of CO₂ per kWh of heat.</li>
     <li><b>Renewable share</b> (shown for information, not used in the advice): with an Electricity Maps key, the measured and forecast carbon intensity for NL. Without one, an estimate: forecast wind at hub height and sunshine (Open-Meteo) turned into output from roughly 28 GW solar, 7.5 GW onshore and 5.5 GW offshore wind, divided by a typical Dutch demand curve, then mapped to about 60–460 g CO₂ per kWh.</li>
@@ -252,14 +252,13 @@ async function loadEZ(type){
   const m=new Map();for(const p of j.Prices||[])m.set(Date.parse(p.readingDate),Number(p.price));
   return m;
 }
+const PRICE_CACHE='https://raw.githubusercontent.com/mcpechka/energystuff/prices/';
 async function loadEC(){
-  const c=cty(),d=x=>`${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`;
-  const a=new Date();a.setDate(a.getDate()-1);const b=new Date();b.setDate(b.getDate()+2);
-  const j=await getJSON(`https://api.energy-charts.info/price?bzn=${encodeURIComponent(c.bzn)}&start=${d(a)}&end=${d(b)}`);
-  const sum=new Map(),n=new Map();
-  (j.unix_seconds||[]).forEach((u,i)=>{const v=j.price?.[i];if(v==null||!isFinite(v))return;const h=Math.floor(u*1000/HR)*HR;sum.set(h,(sum.get(h)||0)+Number(v));n.set(h,(n.get(h)||0)+1)});
-  const m=new Map();for(const [h,v] of sum)m.set(h,v/n.get(h)/1000); // hourly mean, € per kWh
+  // Energy-Charts blocks browser requests from other sites, so a GitHub Action caches its prices (see .github/workflows/prices.yml)
+  const c=cty(), j=await getJSON(PRICE_CACHE+encodeURIComponent(c.bzn)+'.json',{cache:'no-cache'});
+  const m=new Map();for(const [u,v] of j.hours||[])if(v!=null&&isFinite(v))m.set(u*1000,Number(v)/1000); // € per kWh
   if(!m.size)throw Error('no prices for '+c.bzn);
+  m.updated=j.updated;
   return m;
 }
 // points: 0 offshore wind, 1-3 onshore wind, 4-6 sun and temperature
@@ -402,7 +401,7 @@ function render(){
   $('#flat').textContent=(flat&&st.sys!=='gas'?'Flat period: the cost of heat hardly changes, so nothing is worth shifting. ':'')+(rows.length?`Electricity per kWh, gas per m³, heat cost per kWh of heat. Covers the next ${rows.length} hours.`:'');
   const S=[];
   const add=(ok,name,msg)=>S.push(`<li class="${ok?'':'bad'}"><b>${ok?'✓':'✗'} ${name}</b> · ${msg}</li>`);
-  add(!!src.prices||!!fixE,isNL()?'Electricity prices (EnergyZero)':`Day-ahead prices (Energy-Charts, ${esc(cty().bzn)})`,fixE?'using your fixed price':src.prices?`${src.prices.size} hours loaded`:esc(err.prices||'loading…'));
+  add(!!src.prices||!!fixE,isNL()?'Electricity prices (EnergyZero)':`Day-ahead prices (Energy-Charts, ${esc(cty().bzn)})`,fixE?'using your fixed price':src.prices?`${src.prices.size} hours loaded${src.prices.updated?`, fetched ${fmtT(Date.parse(src.prices.updated))}`:''}`:esc(err.prices||'loading…'));
   if(isNL())add(!!src.gas||!!fixG,'Gas prices (EnergyZero)',fixG?'using your fixed price':src.gas?'loaded':esc(err.gas||'loading…'));
   else add(!!fixG,'Gas price',fixG?'using your price':'no live source here: enter your price');
   add(!!src.wx,'Wind, sun, temperature (Open-Meteo)',src.wx?'forecast loaded':esc(err.wx||'loading…'));

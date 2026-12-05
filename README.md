@@ -13,4 +13,6 @@ It compares the cost of a kWh of heat from a heat pump, electric heaters and a g
 
 Open the file in any browser. With GitHub Pages enabled on `main`, it is served at `/heating/`.
 
+Energy-Charts does not allow browser requests from other sites, so `.github/workflows/prices.yml` fetches all zones every two hours (`.github/scripts/fetch_prices.py`) and stores them on the `prices` branch, which the page reads via raw.githubusercontent.com.
+
 Tests: `node heating/test/verify.js` (needs Playwright with Chromium; all network calls are mocked).

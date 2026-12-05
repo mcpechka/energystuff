@@ -33,11 +33,11 @@ async function page(b,{ls={},ez='ok',om='ok',em=null,flat=false,ec='ok'}={}){
     let P=gasReq?gas:elec; if(flat&&!gasReq)P=P.map(x=>({...x,price:0.30}));
     const f=Date.parse(u.searchParams.get('fromDate')),t=Date.parse(u.searchParams.get('tillDate'));
     json(r,JSON.stringify({Prices:P.filter(x=>{const d=Date.parse(x.readingDate);return d>=f&&d<=t})}))});
-  await p.route('**/api.energy-charts.info/**',r=>{
-    if(ec==='fail')return json(r,'{}',404);
-    const u=new URL(r.request().url());ecCalls.push(u.searchParams.get('bzn'));
-    const unix=[],price=[];elec.forEach(x=>{const t=Date.parse(x.readingDate)/1000;[0,1,2,3].forEach(q=>{unix.push(t+q*900);price.push(x.price*1000-150+(q*4-6))})});
-    json(r,JSON.stringify({unix_seconds:unix,price,unit:'EUR / MWh'}))});
+  await p.route('**/raw.githubusercontent.com/mcpechka/energystuff/prices/**',r=>{
+    if(ec==='fail')return json(r,'404: Not Found',404);
+    ecCalls.push(decodeURIComponent(new URL(r.request().url()).pathname.split('/').pop().replace('.json','')));
+    // cache file: hourly averages in EUR/MWh (the script averages 15-min data; mean of quarters below = pe*1000-150)
+    json(r,JSON.stringify({bzn:'x',unit:'EUR/MWh',updated:new Date(NOW-3600e3).toISOString(),hours:elec.map(x=>[Date.parse(x.readingDate)/1000,x.price*1000-150])}))});
   await p.route('**/api.open-meteo.com/**',r=>om==='fail'?json(r,'{"error":true}',429):json(r,meteo(new URL(r.request().url()).searchParams.get('latitude').split(',').length)));
   await p.route('**/api.electricitymaps.com/**',r=>{
     if(!em)return r.abort();

@@ -1,0 +1,38 @@
+name: Update EU electricity prices
+
+# Energy-Charts blocks browser requests from other sites, so this caches its
+# day-ahead prices on the `prices` branch for heating/index.html to read.
+on:
+  schedule:
+    - cron: "23 */2 * * *"   # every 2 hours; next-day prices appear early afternoon CET
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: prices
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: main
+      - name: Check out prices branch
+        run: |
+          git clone --depth 1 --branch prices "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data \
+            || (mkdir data && cd data && git init -b prices && git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git")
+      - name: Fetch prices
+        run: python3 main/.github/scripts/fetch_prices.py data
+      - name: Commit if changed
+        working-directory: data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Update prices $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push origin prices
