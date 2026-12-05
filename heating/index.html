@@ -59,6 +59,9 @@ td.t{white-space:nowrap;font-weight:700;font-variant-numeric:tabular-nums}
 .chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .chipx{display:inline-flex;align-items:center}.chipx .chip{border-top-right-radius:0;border-bottom-right-radius:0}
 .del{font:inherit;min-height:40px;min-width:36px;border:1.5px solid var(--mute);border-left:0;background:transparent;color:var(--mute);border-radius:0 20px 20px 0;cursor:pointer}
+.tog{display:flex;gap:10px;align-items:center;min-height:44px;font-size:15px;margin-top:10px;cursor:pointer}
+.tog input{width:20px;height:20px;accent-color:var(--ink);flex:none}
+.apadd .tog{margin:0;font-size:14px}
 .apadd{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:10px 0 0}
 .apadd label{font-size:13px;color:var(--mute);display:block}
 .apadd .nm{flex:2 1 180px}.apadd .sm{flex:1 1 90px}
@@ -120,11 +123,13 @@ a{color:inherit}
   <div class="pstrip" id="pstrip" role="img" aria-label="Electricity price level per hour"></div>
   <div class="plab" id="plab"></div>
   <div class="key"><span><i style="background:var(--hold)"></i>Peak: avoid running appliances</span><span><i style="background:var(--norm)"></i>Normal</span><span><i style="background:var(--heat)"></i>Cheapest hours</span></div>
+  <label class="tog"><input type="checkbox" id="quiet"> Daytime only for hands-on appliances: start and finish between 07:00 and 23:00</label>
   <div class="chips" id="apPick" role="group" aria-label="Appliances to show"></div>
   <form class="apadd" id="apAdd">
     <div class="nm"><label for="anN">Add your own appliance</label><input type="text" id="anN" maxlength="30" autocomplete="off" placeholder="e.g. Pool heater"></div>
     <div class="sm"><label for="anH">Hours</label><input type="text" id="anH" inputmode="numeric" autocomplete="off" placeholder="2"></div>
     <div class="sm"><label for="anK">kWh per run</label><input type="text" id="anK" inputmode="decimal" autocomplete="off" placeholder="1.5"></div>
+    <label class="tog"><input type="checkbox" id="anNight"> Can run at night</label>
     <button type="submit">Add</button>
   </form>
   <p class="hint" id="anErr" role="status"></p>
@@ -132,7 +137,7 @@ a{color:inherit}
     <thead><tr><th>Appliance</th><th>Best start</th><th class="hm">Ready by</th><th class="n">Cost then</th><th class="n hm">If started now</th><th class="n">You save</th></tr></thead>
     <tbody id="apRows"></tbody>
   </table></div>
-  <p class="hint">Typical runs: energy spread evenly over the programme. Uses the electricity price only, whatever your heating. Pick what to show above; your choices and own appliances are remembered in this browser. Delay-start timers on most dishwashers and washing machines can do the waiting for you.</p>
+  <p class="hint">Typical runs: energy spread evenly over the programme. Uses the electricity price only, whatever your heating. It picks the earliest start that costs no more than 10% (or 5 cents) above the cheapest, so it never makes you wait long for a few cents. Pick what to show above; your choices and own appliances are remembered in this browser. Delay-start timers on most dishwashers and washing machines can do the waiting for you.</p>
 </section>
 
 <section class="band cols">
@@ -219,7 +224,7 @@ const C=[ // bidding zone (Energy-Charts), VAT on household electricity, Electri
  {cc:'HU',n:'Hungary',bzn:'HU',vat:.27,em:'HU',ll:[47.2,19.4]},
  {cc:'SI',n:'Slovenia',bzn:'SI',vat:.22,em:'SI',ll:[46.1,14.8]},
  {cc:'IT',n:'Italy North',bzn:'IT-North',vat:.10,em:'IT-NO',ll:[45.5,9.2]}];
-const st={cc:'NL',sys:'hp',key:'',pe:'',pg:'',fee:'',apps:['dw','wm','td','ev'],custom:[]};
+const st={cc:'NL',sys:'hp',key:'',pe:'',pg:'',fee:'',apps:['dw','wm','td','ev'],custom:[],quiet:true};
 try{Object.assign(st,JSON.parse(localStorage.getItem(LS)||'{}'))}catch(e){}
 const cty=()=>C.find(c=>c.cc===st.cc)||C[0];
 const isNL=()=>cty().cc==='NL';
@@ -412,16 +417,16 @@ const PRESETS=[
  {id:'wm',n:'Washing machine',d:'40 °C, 0.7 kWh',h:2,kwh:0.7},
  {id:'td',n:'Tumble dryer',d:'heat-pump dryer, 1.2 kWh',h:2,kwh:1.2},
  {id:'tdc',n:'Condenser dryer',d:'2.5 kWh',h:2,kwh:2.5},
- {id:'ev',n:'EV charging',d:'20 kWh at about 5 kW',h:4,kwh:20},
- {id:'ev11',n:'EV full charge',d:'50 kWh at 11 kW',h:5,kwh:50},
- {id:'eb',n:'E-bike battery',d:'0.5 kWh',h:3,kwh:0.5},
- {id:'wh',n:'Electric water heater',d:'80 L boiler, 4 kWh',h:2,kwh:4},
- {id:'hpwh',n:'Heat-pump water heater',d:'1.5 kWh',h:3,kwh:1.5},
- {id:'bat',n:'Home battery',d:'charge 5 kWh',h:2,kwh:5.5},
+ {id:'ev',n:'EV charging',d:'20 kWh at about 5 kW',h:4,kwh:20,night:true},
+ {id:'ev11',n:'EV full charge',d:'50 kWh at 11 kW',h:5,kwh:50,night:true},
+ {id:'eb',n:'E-bike battery',d:'0.5 kWh',h:3,kwh:0.5,night:true},
+ {id:'wh',n:'Electric water heater',d:'80 L boiler, 4 kWh',h:2,kwh:4,night:true},
+ {id:'hpwh',n:'Heat-pump water heater',d:'1.5 kWh',h:3,kwh:1.5,night:true},
+ {id:'bat',n:'Home battery',d:'charge 5 kWh',h:2,kwh:5.5,night:true},
  {id:'ov',n:'Oven',d:'baking, 1.2 kWh',h:1,kwh:1.2},
  {id:'br',n:'Bread maker',d:'0.6 kWh',h:3,kwh:0.6},
- {id:'dh',n:'Dehumidifier',d:'laundry drying, 1.2 kWh',h:4,kwh:1.2},
- {id:'pool',n:'Pool pump',d:'3 kWh',h:4,kwh:3},
+ {id:'dh',n:'Dehumidifier',d:'laundry drying, 1.2 kWh',h:4,kwh:1.2,night:true},
+ {id:'pool',n:'Pool pump',d:'3 kWh',h:4,kwh:3,night:true},
  {id:'sa',n:'Sauna',d:'about 10 kWh',h:2,kwh:10}];
 const allApps=()=>[...PRESETS,...st.custom];
 const when=t=>(day(t)!==day(Date.now())?fmtD(t)+' ':'')+fmtT(t);
@@ -430,7 +435,7 @@ function renderPick(){
     return a.custom?`<span class="chipx">${b}<button type="button" class="del" data-del="${esc(a.id)}" aria-label="Remove ${esc(a.n)}">×</button></span>`:b}).join('');
 }
 function renderApps(){
-  renderPick();
+  renderPick();$('#quiet').checked=st.quiet!==false;
   const APPS=allApps().filter(a=>st.apps.includes(a.id));
   const ps=[];for(const r of rows){if(r.pe==null)break;ps.push(r)}
   const strip=$('#pstrip'),lab=$('#plab'),tb=$('#apRows');
@@ -456,9 +461,16 @@ function renderApps(){
   tb.innerHTML=!APPS.length?'<tr><td colspan="6">Pick appliances above.</td></tr>':APPS.map(a=>{
     if(a.h>n)return `<tr><td><b>${esc(a.n)}</b></td><td colspan="5">Runs longer than the known prices.</td></tr>`;
     const cost=i=>ps.slice(i,i+a.h).reduce((s,r)=>s+r.pe,0)*a.kwh/a.h;
-    let bi=0;for(let i=1;i+a.h<=n;i++)if(cost(i)<cost(bi)-1e-9)bi=i;
-    const now=cost(0),best=cost(bi),sv=now-best;
-    return `<tr><td><b>${esc(a.n)}</b><small>${esc(a.d)}</small></td><td class="t">${fixed?'Any time':bi===0?'Now':when(ps[bi].t)}</td><td class="t hm">${fixed?'–':when(ps[bi].t+a.h*HR)}</td><td class="n">${eur(best)}</td><td class="n hm">${eur(now)}</td><td class="n${sv>=.005?' save':''}">${sv>=.005?eur(sv):'–'}</td></tr>`}).join('');
+    const day=!st.quiet||a.night;
+    const okAt=i=>{if(day)return true;for(let k=i;k<i+a.h;k++){const h=new Date(ps[k].t).getHours();if(h<7||h>=23)return false}return true};
+    let bi=-1;for(let i=0;i+a.h<=n;i++)if(okAt(i)&&(bi<0||cost(i)<cost(bi)-1e-9))bi=i;
+    const lbl=`<td><b>${esc(a.n)}</b><small>${esc(a.d)}${st.quiet?(a.night?' · any time':' · daytime'):''}</small></td>`;
+    if(bi<0)return `<tr>${lbl}<td colspan="5">No daytime slot in the known prices.</td></tr>`;
+    const now=cost(0);
+    const tol=Math.max(0.05,0.1*cost(bi)); // take the earliest slot that is nearly as cheap: waiting longer is not worth it
+    for(let i=0;i<bi;i++)if(okAt(i)&&cost(i)<=cost(bi)+tol){bi=i;break}
+    const best=cost(bi),sv=now-best;
+    return `<tr>${lbl}<td class="t">${fixed?'Any time':bi===0?'Now':when(ps[bi].t)}</td><td class="t hm">${fixed?'–':when(ps[bi].t+a.h*HR)}</td><td class="n">${eur(best)}</td><td class="n hm">${eur(now)}</td><td class="n${sv>=.005?' save':''}">${sv>=.005?eur(sv):'–'}</td></tr>`}).join('');
 }
 
 const svg=$('#chart');
@@ -522,12 +534,13 @@ $('#apPick').addEventListener('click',e=>{
   else return;
   save();render();
 });
+$('#quiet').addEventListener('change',e=>{st.quiet=e.target.checked;save();render()});
 $('#apAdd').addEventListener('submit',e=>{
   e.preventDefault();
   const n=$('#anN').value.trim().slice(0,30),h=Math.round(num($('#anH').value)||0),k=num($('#anK').value);
   if(!n||h<1||h>12||!k){$('#anErr').textContent='Give a name, 1 to 12 hours and the kWh per run.';return}
   const id='c'+Date.now();
-  st.custom.push({id,n,d:`your appliance, ${k} kWh`,h,kwh:k,custom:true});st.apps.push(id);
+  st.custom.push({id,n,d:`your appliance, ${k} kWh`,h,kwh:k,custom:true,night:$('#anNight').checked});$('#anNight').checked=false;st.apps.push(id);
   $('#anErr').textContent='';$('#anN').value=$('#anH').value=$('#anK').value='';
   save();render();
 });

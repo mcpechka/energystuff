@@ -72,8 +72,17 @@ const dayOf=t=>new Date(t).toLocaleDateString('en-GB',{timeZone:'Europe/Amsterda
 const wd=t=>new Date(t).toLocaleDateString('en-GB',{timeZone:'Europe/Amsterdam',weekday:'short'});
 const when=t=>(dayOf(t)!==dayOf(NOW)?wd(t)+' ':'')+fmt(t);
 const APPS=[['Dishwasher',3,0.9],['Washing machine',2,0.7],['Tumble dryer',2,1.2],['EV charging',4,20]];
-const expApps=APPS.map(([n,h,k])=>{let best=Infinity,bi=0;for(let i=0;i+h<=ps.length;i++){const c=ps.slice(i,i+h).reduce((s,r)=>s+r.pe,0)*k/h;if(c<best-1e-9){best=c;bi=i}}
-  const now=ps.slice(0,h).reduce((s,r)=>s+r.pe,0)*k/h;return {n,start:bi===0?'Now':when(ps[bi].t),ready:when(ps[bi].t+h*H),best:'€'+best.toFixed(2),now:'€'+now.toFixed(2),save:now-best>=.005?'€'+(now-best).toFixed(2):'–'}});
+// same rules as the page, written independently: hands-on appliances only run 07:00-23:00 local; earliest slot within max(5 cents, 10%) of the cheapest
+function bestRun(pr,h,k,night,quiet=true){
+  const cost=i=>pr.slice(i,i+h).reduce((s,x)=>s+x,0)*k/h;
+  const okAt=i=>!quiet||night||[...Array(h)].every((_,j)=>{const hh=localHour(ps[i+j].t);return hh>=7&&hh<23});
+  let bi=-1;for(let i=0;i+h<=pr.length;i++)if(okAt(i)&&(bi<0||cost(i)<cost(bi)-1e-9))bi=i;
+  const now=cost(0),best0=cost(bi),tol=Math.max(.05,.1*best0);bi=[...Array(bi+1).keys()].find(i=>okAt(i)&&cost(i)<=best0+tol);
+  return {bi,best:cost(bi),now};
+}
+const NIGHT_OK=new Set(['EV charging']);
+const expApps=APPS.map(([n,h,k])=>{const {bi,best,now}=bestRun(ps.map(r=>r.pe),h,k,NIGHT_OK.has(n));
+  return {n,start:bi===0?'Now':when(ps[bi].t),ready:when(ps[bi].t+h*H),best:'€'+best.toFixed(2),now:'€'+now.toFixed(2),save:now-best>=.005?'€'+(now-best).toFixed(2):'–'}});
 const sorted=ps.map(r=>r.pe).sort((a,b)=>a-b),q=f=>sorted[Math.floor(f*(sorted.length-1))],mean=sorted.reduce((s,x)=>s+x,0)/sorted.length;
 const expLvl=ps.map(r=>r.pe>=q(.75)&&r.pe>mean*1.05?'peak':r.pe<=q(.25)&&r.pe<mean*.95?'low':'mid');
 const cop=T=>Math.max(1.6,Math.min(5.5,0.42*308/(35-T)));
@@ -200,7 +209,7 @@ ok(d.status.includes('Day-ahead prices (Energy-Charts, DE-LU)')&&d.status.includ
 ok(d.fGas.startsWith('–')&&d.fGas.includes('enter your price'),'gas asks for your price',d.fGas);
 const h1=await p.textContent('#h1');ok(h1==='When to heat · Germany','title shows Germany',h1);
 ok(await p.isVisible('#fee')&&(await p.textContent('#vatT')).includes('19'),'fee field and 19% VAT shown');
-const deApps=APPS.map(([n,h,k])=>{let bi=0,bc=Infinity;for(let i=0;i+h<=ps.length;i++){const c=ps.slice(i,i+h).reduce((s,r)=>s+deP(r),0)*k/h;if(c<bc-1e-9){bc=c;bi=i}}return [bi===0?'Now':when(ps[bi].t),'€'+bc.toFixed(2)]});
+const deApps=APPS.map(([n,h,k])=>{const {bi,best}=bestRun(ps.map(deP),h,k,NIGHT_OK.has(n));return [bi===0?'Now':when(ps[bi].t),'€'+best.toFixed(2)]});
 d.ap.forEach((r,i)=>ok(r[1]===deApps[i][0]&&r[3]===deApps[i][1],`${r[0].split('\n')[0]}: ${deApps[i][0]}, ${deApps[i][1]}`,r));
 await p.fill('#fee','0.20');const fp=await p.textContent('#fPrice');ok(fp.startsWith('€'+((ps[0].pe-0.15+0.20)*1.19).toFixed(2)),'changing fees updates price',fp);
 await p.click('#sysHyb');let why=await p.textContent('#vwhy');ok(why.includes('Enter your gas price'),'hybrid without gas price asks for it',why);
@@ -229,7 +238,7 @@ const chips=await p.$$eval('#apPick .chip',c=>c.length);ok(chips>=15,`${chips} a
 await p.click('#apPick [data-id="dw"]');await p.click('#apPick [data-id="sa"]');
 let names=await p.$$eval('#apRows tr td:first-child b',x=>x.map(e=>e.textContent));
 ok(!names.includes('Dishwasher')&&names.includes('Sauna'),'toggle off dishwasher, on sauna',names);
-const saExp=(()=>{let bi=0,bc=Infinity;for(let i=0;i+2<=ps.length;i++){const c=(ps[i].pe+ps[i+1].pe)*5;if(c<bc-1e-9){bc=c;bi=i}}return ['€'+bc.toFixed(2),bi===0?'Now':when(ps[bi].t)]})();
+const saExp=(()=>{const {bi,best}=bestRun(ps.map(r=>r.pe),2,10,false);return ['€'+best.toFixed(2),bi===0?'Now':when(ps[bi].t)]})();
 let saRow=await p.$$eval('#apRows tr',x=>x.map(r=>[...r.cells].map(c=>c.innerText.trim())).find(r=>r[0].startsWith('Sauna')));
 ok(saRow[3]===saExp[0]&&saRow[1]===saExp[1],`sauna 10 kWh/2 h: ${saExp[1]}, ${saExp[0]}`,saRow);
 await p.fill('#anN','Pool <b>heater</b>');await p.fill('#anH','3');await p.fill('#anK','4,5');await p.click('#apAdd button');
@@ -243,6 +252,27 @@ await p.click('#apPick .del');names=await p.$$eval('#apRows tr td:first-child b'
 ok(!names.some(n=>n.startsWith('Pool')),'custom appliance removed');
 for(const id of ['wm','td','ev','sa'])await p.click(`#apPick [data-id="${id}"]`);
 ok((await p.textContent('#apRows')).includes('Pick appliances'),'empty selection prompt');
+ok(!errs.length,'no script errors',errs);
+await ctx.close();
+
+console.log('\n[17] Daytime rule and "now is fine"');
+({p,ctx,d,errs}=await page(b,{ls:{sys:'hp',apps:['dw','wm','ev','eb']}}));
+const rowsOf=async()=>p.$$eval('#apRows tr',x=>x.map(r=>[...r.cells].map(c=>c.innerText.trim())));
+let R=await rowsOf();
+const startHour=s=>s==='Now'?localHour(NOW):Number(s.slice(-5,-3));
+const dwR=R.find(r=>r[0].startsWith('Dishwasher')),wmR=R.find(r=>r[0].startsWith('Washing')),evR=R.find(r=>r[0].startsWith('EV')),ebR=R.find(r=>r[0].startsWith('E-bike'));
+ok(startHour(dwR[1])>=7&&startHour(dwR[1])+3<=23,'dishwasher starts and ends in daytime',dwR);
+ok(startHour(wmR[1])>=7&&startHour(wmR[1])+2<=23,'washing machine in daytime',wmR);
+ok(dwR[0].includes('daytime')&&evR[0].includes('any time'),'rows say daytime / any time');
+const evExp=bestRun(ps.map(r=>r.pe),4,20,true);ok(evR[1]===(evExp.bi===0?'Now':when(ps[evExp.bi].t)),'EV may still use the night',evR);
+const ebExp=bestRun(ps.map(r=>r.pe),3,0.5,true);ok(ebR[1]===(ebExp.bi===0?'Now':when(ps[ebExp.bi].t)),`e-bike (tiny saving rule): ${ebR[1]}`,ebR);
+await p.uncheck('#quiet');R=await rowsOf();
+const dwFree=bestRun(ps.map(r=>r.pe),3,0.9,false,false);
+ok(R.find(r=>r[0].startsWith('Dishwasher'))[1]===(dwFree.bi===0?'Now':when(ps[dwFree.bi].t)),'turning daytime off allows night again');
+ok(JSON.parse(await p.evaluate(()=>localStorage.getItem('whentoheat.v1'))).quiet===false,'setting remembered');
+await p.check('#quiet');
+await p.fill('#anN','Night thing');await p.fill('#anH','2');await p.fill('#anK','2');await p.check('#anNight');await p.click('#apAdd button');
+R=await rowsOf();ok(R.find(r=>r[0].startsWith('Night thing'))[0].includes('any time'),'own appliance can be marked for night');
 ok(!errs.length,'no script errors',errs);
 await ctx.close();
 
