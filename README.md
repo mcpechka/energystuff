@@ -15,4 +15,6 @@ Open the file in any browser. With GitHub Pages enabled on `main`, it is served 
 
 Energy-Charts does not allow browser requests from other sites, so `.github/workflows/prices.yml` fetches all zones every two hours (`.github/scripts/fetch_prices.py`) and stores them on the `prices` branch, which the page reads via raw.githubusercontent.com.
 
-Tests: `node heating/test/verify.js` (needs Playwright with Chromium; all network calls are mocked).
+Appliance look-up: type an appliance or model number and Claude (Anthropic API, with web search) finds its energy use per run, run time and whether it can run at night, with sources. It runs in the browser with your own Anthropic API key, entered in the settings panel and kept only in that browser.
+
+Tests: `node heating/test/verify.js` (needs Playwright with Chromium; all network calls are mocked). The look-up tests also need `npm i @anthropic-ai/sdk esbuild` in the directory you run from; without them they are skipped.

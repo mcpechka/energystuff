@@ -276,6 +276,66 @@ R=await rowsOf();ok(R.find(r=>r[0].startsWith('Night thing'))[0].includes('any t
 ok(!errs.length,'no script errors',errs);
 await ctx.close();
 
+console.log('\n[18] AI appliance look-up (real SDK, mocked Anthropic API)');
+{
+  let sdkJs=null;
+  try{const esb=require(require.resolve('esbuild',{paths:[process.cwd(),__dirname]}));sdkJs=esb.buildSync({stdin:{contents:"export {default} from '@anthropic-ai/sdk';",resolveDir:process.cwd()},bundle:true,format:'esm',platform:'browser',write:false}).outputFiles[0].text}
+  catch(e){console.log('  skip  needs @anthropic-ai/sdk and esbuild installed (npm i @anthropic-ai/sdk esbuild)')}
+  if(sdkJs){
+    const answer={name:'Bosch dishwasher eco',programme:'Eco 50 °C',hours:3.8,kwh_per_run:0.84,peak_kw:2.4,night_ok:true,delay_start:true,runs_per_week:4,annual_kwh:180,
+      summary:'Heats water early in the run <img src=x onerror="window.__xss=1">, then circulates.',confidence:'high',
+      sources:[{title:'EPREL',url:'https://eprel.ec.europa.eu/x'},{title:'bad',url:'javascript:alert(1)'}]};
+    const msg=(stop,content)=>({id:'msg_1',type:'message',role:'assistant',model:'claude-opus-5-5',stop_reason:stop,stop_details:null,content,usage:{input_tokens:10,output_tokens:10}});
+    async function run(mode){
+      const ctx=await b.newContext({timezoneId:'Europe/Amsterdam',viewport:{width:1280,height:1000}});const p=await ctx.newPage();
+      const errs=[];p.on('pageerror',e=>errs.push(e.message));
+      await p.clock.setFixedTime(NOW);
+      await p.addInitScript(k=>localStorage.setItem('whentoheat.v1',JSON.stringify({akey:k})),mode==='nokey'?'':'sk-ant-test');
+      await p.route('**/fonts.g*/**',r=>r.abort());
+      for(const h of ['api.energyzero.nl','api.open-meteo.com'])await p.route(`**/${h}/**`,r=>r.fulfill({status:500,headers:{'access-control-allow-origin':'*'},body:'{}'}));
+      await p.route('**/cdn.jsdelivr.net/npm/@anthropic-ai/sdk@*/+esm',r=>r.fulfill({contentType:'text/javascript',headers:{'access-control-allow-origin':'*'},body:sdkJs}));
+      const reqs=[];let n=0;
+      await p.route('**/api.anthropic.com/**',r=>{
+        const cors={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'POST, OPTIONS'};
+        if(r.request().method()==='OPTIONS')return r.fulfill({status:204,headers:cors});
+        const body=JSON.parse(r.request().postData()),hd=r.request().headers();reqs.push({body,hd});n++;
+        const J=(st,o)=>r.fulfill({status:st,contentType:'application/json',headers:{...cors,'request-id':'req_1'},body:JSON.stringify(o)});
+        if(mode==='badkey')return J(401,{type:'error',error:{type:'authentication_error',message:'invalid x-api-key'}});
+        if(mode==='refusal')return J(200,msg('refusal',[]));
+        if(mode==='nocite'&&body.output_config.format)return J(400,{type:'error',error:{type:'invalid_request_error',message:'Citations are not supported with output_config.format'}});
+        if(n===1&&mode==='ok')return J(200,msg('pause_turn',[{type:'server_tool_use',id:'srvtoolu_1',name:'web_search',input:{query:'x'}}]));
+        return J(200,msg('end_turn',[{type:'text',text:(mode==='nocite'?'Here you go:\n':'')+JSON.stringify(answer)}]));
+      });
+      await p.goto(FILE);await p.waitForTimeout(500);
+      await p.fill('#luQ','Bosch SMS6ZCI42E');await p.click('#luBtn');
+      await p.waitForFunction(()=>!document.querySelector('#luBtn').disabled,null,{timeout:15000});
+      return {p,ctx,errs,reqs,msg:await p.textContent('#luMsg'),card:await p.$eval('#luOut',x=>x.innerHTML)};
+    }
+    let R=await run('ok');
+    const q=R.reqs[0];
+    ok(!R.errs.length,'no script errors',R.errs);
+    ok((q.hd['x-api-key']==='sk-ant-test'||q.hd.authorization==='Bearer sk-ant-test')&&q.hd['anthropic-dangerous-direct-browser-access']==='true','sends key and browser-access header',q.hd);
+    ok(q.body.model==='claude-opus-5-5'&&q.body.tools[0].type==='web_search_20260318'&&q.body.tools[0].max_uses===5,'Opus 5.5 with web search (max 5)');
+    ok(q.body.output_config.format.type==='json_schema'&&q.body.output_config.format.schema.additionalProperties===false,'asks for structured JSON');
+    ok(q.body.fallbacks==='default'&&/server-side-fallback-2026-07-01/.test(q.hd['anthropic-beta']||''),'refusal fallback enabled');
+    ok(R.reqs.length===2&&R.reqs[1].body.messages.length===2&&R.reqs[1].body.messages[1].role==='assistant','pause_turn continued with the paused turn',R.reqs.length);
+    ok(R.card.includes('Bosch dishwasher eco')&&R.card.includes('0.84 kWh')&&R.card.includes('3.8 h'),'result card shows figures');
+    ok(!R.card.includes('<img')&&!R.card.includes('javascript:')&&R.card.includes('eprel.ec.europa.eu'),'answer text escaped, unsafe link dropped');
+    ok(!(await R.p.evaluate(()=>window.__xss)),'no script injection');
+    await R.p.click('#luAdd');
+    const saved=JSON.parse(await R.p.evaluate(()=>localStorage.getItem('whentoheat.v1')));
+    const c=saved.custom[saved.custom.length-1];
+    ok(c&&c.n==='Bosch dishwasher eco'&&c.h===4&&c.kwh===0.84&&c.night===true&&saved.apps.includes(c.id),'added as own appliance (3.8 h → 4 h, night OK)',c);
+    ok((await R.p.textContent('#apPick')).includes('Bosch dishwasher eco'),'appears in the appliance list');
+    await R.ctx.close();
+    R=await run('nocite');
+    ok(R.reqs.length===2&&!R.reqs[1].body.output_config.format&&/Reply with only a JSON object/.test(R.reqs[1].body.messages[0].content)&&R.card.includes('Bosch dishwasher eco'),'falls back to JSON in text if structured output is refused',R.msg);await R.ctx.close();
+    R=await run('badkey');ok(/key was not accepted/.test(R.msg),'bad key explained',R.msg);await R.ctx.close();
+    R=await run('refusal');ok(/declined/.test(R.msg),'refusal explained',R.msg);await R.ctx.close();
+    R=await run('nokey');ok(/API key in the settings/.test(R.msg)&&R.reqs.length===0,'no key: asks for one, sends nothing',R.msg);await R.ctx.close();
+  }
+}
+
 await b.close();
 console.log(`\n${passes} passed, ${fails} failed`);
 })();
