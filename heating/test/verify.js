@@ -176,7 +176,7 @@ await p.click('#sysHyb');ok(await p.getAttribute('#sysHyb','aria-pressed')==='tr
 await p.fill('#pe','0.20');const t1=await p.textContent('#fPrice');ok(t1.includes('€0.20'),'typing a price updates instantly',t1);
 await p.fill('#pe','');const t2=await p.textContent('#fPrice');ok(t2.includes('€'+ps[0].pe.toFixed(2)),'clearing returns to live price',t2);
 ok(JSON.parse(await p.evaluate(()=>localStorage.getItem('whentoheat.v1'))).sys==='hyb','choice saved for next visit');
-{await p.locator('#chart').scrollIntoViewIfNeeded();const bb=await p.locator('#chart').boundingBox();await p.mouse.move(bb.x+bb.width*0.4,bb.y+20);await p.mouse.move(bb.x+bb.width*0.5,bb.y+20);}const tip=await p.textContent('#tip');return [b.x,b.y,b.width,scrollY,document.activeElement.id]}));ok(/€/.test(tip),'hover tooltip shows hour details',tip);
+{await p.locator('#chart').scrollIntoViewIfNeeded();const bb=await p.locator('#chart').boundingBox();await p.mouse.move(bb.x+bb.width*0.4,bb.y+20);await p.mouse.move(bb.x+bb.width*0.5,bb.y+20);}const tip=await p.textContent('#tip');ok(/€/.test(tip),'hover tooltip shows hour details',tip);
 await ctx.close();
 
 console.log('\n[12] Phone width');
